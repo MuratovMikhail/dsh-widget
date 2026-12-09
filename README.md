@@ -96,7 +96,7 @@ The installer is currently unsigned. Verify the SHA-256 from the release page, t
 
 ### Installer (recommended)
 
-`DSHWidget-Setup-1.0.11.exe` (about 3 MB) — no administrator rights, installs to
+`DSHWidget-Setup-1.0.12.exe` (about 3 MB) — no administrator rights, installs to
 `%LOCALAPPDATA%\Programs\DSH Widget`.
 
 1. Run it; if SmartScreen warns "Unknown publisher", click "More info" → "Run anyway"
@@ -161,7 +161,7 @@ If there are more active sessions than fit, the first ones by priority are shown
 
 ![Four sessions, three shown](docs/en/preview-many.png)
 
-The number of sessions to display is set by the "How many sessions to show at once" setting (1–3), 3 by default.
+The number of sessions to display is set by the "How many sessions to show at once" setting (1–5), 3 by default.
 The widget grows upward, the bottom edge stays in place. Clicking a block focuses this session's separate
 window in DSH if it is open; otherwise it just opens DSH. The widget cannot switch tabs inside the main
 DSH window — DSH has no external API for that.
@@ -263,7 +263,7 @@ The gear in the top-right corner of the widget, or the tray → **"Settings…"*
 | Window | always on top, reset the widget position |
 | Appearance | theme (system / light / dark), indicator and title in the Windows accent color, widget opacity 50–100 % |
 | Notifications | completion sound (built-in "knock-knock" / Windows system sound / no sound), how many seconds to show Done and errors (30–3600 s) |
-| Widget | how many sessions to show at once (1–3, all equal) |
+| Widget | how many sessions to show at once (1–5, all equal) |
 | Language | Auto / English / Русский / 简体中文; applies after the widget restarts |
 | DeepSeek balance | whether to show it, where to take it from (DeepSeek account / own key / off), the key. The key field appears only for "Own DeepSeek key" |
 
@@ -313,7 +313,7 @@ Created automatically next to the scripts. It is not included in the archive for
 | `balanceApiKey` | `''` | your own DeepSeek key (instead of the DSH account grant) |
 | `balanceIntervalSec` | `300` | how often to refresh the balance, seconds (minimum 60) |
 | `doneVisibleSec` | `180` | how long to show Done and errors, seconds (30–3600) |
-| `maxSessions` | `3` | how many sessions to show at once (1–3) |
+| `maxSessions` | `3` | how many sessions to show at once (1–5) |
 | `language` | `auto` | UI language: `auto` (Windows UI, English fallback) / `en` / `ru` / `zh-CN` |
 | `pinnedSessionId` | `null` | pinned session for advanced mode (there is no UI item for it) |
 
@@ -412,8 +412,8 @@ Invoke-RestMethod http://127.0.0.1:45871/status | ConvertTo-Json -Depth 6
 | `assets\notify.wav` | built-in completion sound |
 | `start-widget.vbs` | launches without a console window |
 | `install.ps1` | shortcuts in the Start menu and on the desktop, autostart |
-| `release.ps1` | builds `dsh-widget-1.0.11.zip` without personal data |
-| `build-installer.ps1`, `installer.iss` | builds `dist\DSHWidget-Setup-1.0.11.exe` (requires Inno Setup) |
+| `release.ps1` | builds `dsh-widget-1.0.12.zip` without personal data |
+| `build-installer.ps1`, `installer.iss` | builds `dist\DSHWidget-Setup-1.0.12.exe` (requires Inno Setup) |
 | `plugin-src\`, `plugin\` | the service bridge plugin `dsh-widget-bridge` |
 | `tools\status.ps1` | human-readable engine status |
 | `tools\test-subagents.js` | subagent logic test on a synthetic DSH_HOME |
@@ -449,7 +449,7 @@ powershell -ExecutionPolicy Bypass -File .\release.ps1 -Version 1.0
 powershell -ExecutionPolicy Bypass -File .\tools\audit-release.ps1
 
 # installer
-powershell -ExecutionPolicy Bypass -File .\build-installer.ps1 -Version 1.0.11
+powershell -ExecutionPolicy Bypass -File .\build-installer.ps1 -Version 1.0.12
 ```
 
 `config.json`, logs, `selftest-*.png`, `dist/`, `_backup/` must not end up in the archive/repository.
@@ -479,7 +479,7 @@ git config --global user.email "<email>"
 
 git init -b main
 git add .
-git commit -m "DSH Widget 1.0.11"
+git commit -m "DSH Widget 1.0.12"
 ```
 
 Create an empty repository `dsh-widget` on GitHub, then:
@@ -492,10 +492,10 @@ git push -u origin main
 Publishing is automatic on a version tag:
 
 ```powershell
-git tag -a v1.0.11 -m "DSH Widget 1.0.11"
-git push origin v1.0.11
+git tag -a v1.0.12 -m "DSH Widget 1.0.12"
+git push origin v1.0.12
 ```
 
-`.github/workflows/release.yml` builds `dsh-widget-1.0.11.zip`, `DSHWidget-Setup-1.0.11.exe`, and
+`.github/workflows/release.yml` builds `dsh-widget-1.0.12.zip`, `DSHWidget-Setup-1.0.12.exe`, and
 `SHA256SUMS.txt`, then creates the GitHub Release. No manual asset upload and no `gh` are needed.
 The CI workflow runs the engine tests and an encoding check on every push.

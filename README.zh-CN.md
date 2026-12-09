@@ -62,7 +62,7 @@
 
 ### 安装程序（推荐）
 
-`DSHWidget-Setup-1.0.11.exe`（约 3 MB），无需管理员权限，会安装到 `%LOCALAPPDATA%\Programs\DSH Widget`。
+`DSHWidget-Setup-1.0.12.exe`（约 3 MB），无需管理员权限，会安装到 `%LOCALAPPDATA%\Programs\DSH Widget`。
 
 1. 运行安装程序；如果出现 SmartScreen“未知发布者”警告，请依次点击“更多信息”→“仍要运行”（该文件未使用证书签名）。
 2. 选择安装文件夹（默认 `%LOCALAPPDATA%\Programs\DSH Widget`）、启动模式（见下文），如有需要，可勾选创建桌面快捷方式。
@@ -116,7 +116,7 @@
 
 ![四个会话，显示其中三个](docs/zh-CN/preview-many.png)
 
-显示多少个会话由“同时显示多少个会话”设置控制（1–3），默认为 3。组件向上扩展，底边保持不动。点击区块会聚焦 DSH 中该会话的单独窗口（如果已打开）；否则只会打开 DSH。组件无法切换 DSH 主窗口内的标签页——DSH 没有为此提供外部 API。
+显示多少个会话由“同时显示多少个会话”设置控制（1–5），默认为 3。组件向上扩展，底边保持不动。点击区块会聚焦 DSH 中该会话的单独窗口（如果已打开）；否则只会打开 DSH。组件无法切换 DSH 主窗口内的标签页——DSH 没有为此提供外部 API。
 
 **已查看的任务会自动移除。** 如果带有已完成会话的 DSH 窗口获得焦点（DSH 会将窗口标题设为“<会话> — DeepSeek Harness”），该区块会立即从组件中消失，就像你已经看到过的绿点一样。未查看的区块会保留 `doneVisibleSec` 秒（默认 180 秒）。如果会话中开始新的回合，它会再次出现。
 
@@ -194,7 +194,7 @@ widget-ui.ps1         (PowerShell 5.1 + WinForms)
 | 窗口 | 总在最前、将组件移回右下角 |
 | 外观 | 主题（跟随系统 / 浅色 / 深色）、指示器和标题使用 Windows 强调色、组件不透明度 50–100% |
 | 通知 | 完成提示音（内置“咚咚”声 / Windows 系统提示音 / 无声）、显示“完成”和错误的秒数（30–3600 秒） |
-| 组件 | 同时显示多少个会话（1–3，全部同等显示） |
+| 组件 | 同时显示多少个会话（1–5，全部同等显示） |
 | 语言 | 自动 / English / Русский / 简体中文；重启组件后生效 |
 | DeepSeek 余额 | 是否显示、余额来源（DeepSeek 账户 / 自己的密钥 / 关闭）、密钥。密钥输入框仅在选择“自己的 DeepSeek 密钥”时出现 |
 
@@ -238,7 +238,7 @@ widget-ui.ps1         (PowerShell 5.1 + WinForms)
 | `balanceApiKey` | `''` | 自己的 DeepSeek 密钥（替代 DSH 账户授权） |
 | `balanceIntervalSec` | `300` | 余额刷新频率，秒（最小 60） |
 | `doneVisibleSec` | `180` | 显示“完成”和错误的秒数（30–3600） |
-| `maxSessions` | `3` | 同时显示多少个会话（1–3） |
+| `maxSessions` | `3` | 同时显示多少个会话（1–5） |
 | `language` | `auto` | 界面语言：`auto`（跟随 Windows，回退英语）/ `en` / `ru` / `zh-CN` |
 | `pinnedSessionId` | `null` | 高级模式中固定的会话（UI 中没有入口） |
 
@@ -317,8 +317,8 @@ Invoke-RestMethod http://127.0.0.1:45871/status | ConvertTo-Json -Depth 6
 | `assets\notify.wav` | 内置完成提示音 |
 | `start-widget.vbs` | 无控制台窗口启动 |
 | `install.ps1` | 创建“开始”菜单和桌面快捷方式、开机启动 |
-| `release.ps1` | 构建 `dsh-widget-1.0.11.zip`，不含个人数据 |
-| `build-installer.ps1`, `installer.iss` | 构建 `dist\DSHWidget-Setup-1.0.11.exe`（需要 Inno Setup） |
+| `release.ps1` | 构建 `dsh-widget-1.0.12.zip`，不含个人数据 |
+| `build-installer.ps1`, `installer.iss` | 构建 `dist\DSHWidget-Setup-1.0.12.exe`（需要 Inno Setup） |
 | `plugin-src\`, `plugin\` | 辅助桥接插件 `dsh-widget-bridge` |
 | `tools\status.ps1` | 便于阅读的引擎状态 |
 | `tools\test-subagents.js` | 在合成 DSH_HOME 上测试子代理逻辑 |
@@ -352,7 +352,7 @@ powershell -ExecutionPolicy Bypass -File .\release.ps1 -Version 1.0
 powershell -ExecutionPolicy Bypass -File .\tools\audit-release.ps1
 
 # 安装程序
-powershell -ExecutionPolicy Bypass -File .\build-installer.ps1 -Version 1.0.11
+powershell -ExecutionPolicy Bypass -File .\build-installer.ps1 -Version 1.0.12
 ```
 
 
@@ -378,7 +378,7 @@ git config --global user.email "<email>"
 
 git init -b main
 git add .
-git commit -m "DSH Widget 1.0.11"
+git commit -m "DSH Widget 1.0.12"
 ```
 
 在 GitHub 上创建一个名为 `dsh-widget` 的空仓库，然后：
@@ -391,10 +391,10 @@ git push -u origin main
 推送版本标签即可自动发布：
 
 ```powershell
-git tag -a v1.0.11 -m "DSH Widget 1.0.11"
-git push origin v1.0.11
+git tag -a v1.0.12 -m "DSH Widget 1.0.12"
+git push origin v1.0.12
 ```
 
-`.github/workflows/release.yml` 会构建 `dsh-widget-1.0.11.zip`、`DSHWidget-Setup-1.0.11.exe` 和
+`.github/workflows/release.yml` 会构建 `dsh-widget-1.0.12.zip`、`DSHWidget-Setup-1.0.12.exe` 和
 `SHA256SUMS.txt`，然后创建 GitHub Release。无需手动上传文件，也不需要 `gh`。
 CI 会在每次 push 时运行引擎测试和编码检查。

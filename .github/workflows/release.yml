@@ -29,6 +29,9 @@ jobs:
           node tools/test-ack.js
           node tools/test-content.js
           node tools/test-widgetdir.mjs
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-maxsessions.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-text-rendering.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-settings-ui.ps1
 
       - name: Install Inno Setup
         shell: pwsh

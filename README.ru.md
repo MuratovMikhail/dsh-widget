@@ -70,7 +70,7 @@
 
 ### Установщик (рекомендуется)
 
-`DSHWidget-Setup-1.0.11.exe` (около 3 МБ) — без прав администратора, ставится в
+`DSHWidget-Setup-1.0.12.exe` (около 3 МБ) — без прав администратора, ставится в
 `%LOCALAPPDATA%\Programs\DSH Widget`.
 
 1. Запустить; при предупреждении SmartScreen «Неизвестный издатель» — «Подробнее» → «Выполнить всё равно»
@@ -135,7 +135,7 @@
 
 ![Четыре сессии, показаны три](docs/ru/preview-many.png)
 
-Сколько сессий показывать — настройка «Сколько сессий показывать одновременно» (1–3), по умолчанию 3.
+Сколько сессий показывать — настройка «Сколько сессий показывать одновременно» (1–5), по умолчанию 3.
 Виджет растёт вверх, нижний край остаётся на месте. Клик по блоку фокусирует отдельное окно этой
 сессии в DSH, если оно открыто; иначе просто открывает DSH. Переключить вкладку внутри основного
 окна DSH виджет не может — у DSH нет для этого внешнего API.
@@ -237,7 +237,7 @@ widget-ui.ps1         (PowerShell 5.1 + WinForms)
 | Окно | поверх всех окон, вернуть виджет в угол |
 | Оформление | тема (как в Windows / светлая / тёмная), цвет индикатора и названия как в Windows, прозрачность виджета 50–100 % |
 | Уведомления | звук завершения (встроенный «тук-тук» / системный сигнал Windows / без звука), сколько секунд показывать «Готово» и ошибку (30–3600 с) |
-| Виджет | сколько сессий показывать одновременно (1–3, все равнозначные) |
+| Виджет | сколько сессий показывать одновременно (1–5, все равнозначные) |
 | Язык | Авто / English / Русский / 简体中文; применится после перезапуска виджета |
 | Баланс DeepSeek | показывать ли, откуда брать (аккаунт DeepSeek / свой ключ / выключен), ключ. Поле ключа появляется только для «Свой ключ DeepSeek» |
 
@@ -287,7 +287,7 @@ Windows и откатывается на английский. Переключ�
 | `balanceApiKey` | `''` | свой ключ DeepSeek (вместо гранта аккаунта DSH) |
 | `balanceIntervalSec` | `300` | как часто обновлять баланс, секунд (минимум 60) |
 | `doneVisibleSec` | `180` | сколько показывать «Готово» и ошибку, секунд (30–3600) |
-| `maxSessions` | `3` | сколько сессий показывать одновременно (1–3) |
+| `maxSessions` | `3` | сколько сессий показывать одновременно (1–5) |
 | `language` | `auto` | язык интерфейса: `auto` (язык Windows, откат на английский) / `en` / `ru` / `zh-CN` |
 | `pinnedSessionId` | `null` | закреплённая сессия для advanced-режима (в UI пункта нет) |
 
@@ -386,8 +386,8 @@ Invoke-RestMethod http://127.0.0.1:45871/status | ConvertTo-Json -Depth 6
 | `assets\notify.wav` | встроенный звук завершения |
 | `start-widget.vbs` | запуск без окна консоли |
 | `install.ps1` | ярлыки в «Пуск»/на рабочем столе, автозапуск |
-| `release.ps1` | сборка `dsh-widget-1.0.11.zip` без личных данных |
-| `build-installer.ps1`, `installer.iss` | сборка `dist\DSHWidget-Setup-1.0.11.exe` (нужен Inno Setup) |
+| `release.ps1` | сборка `dsh-widget-1.0.12.zip` без личных данных |
+| `build-installer.ps1`, `installer.iss` | сборка `dist\DSHWidget-Setup-1.0.12.exe` (нужен Inno Setup) |
 | `plugin-src\`, `plugin\` | служебный плагин-мостик `dsh-widget-bridge` |
 | `tools\status.ps1` | человекочитаемый статус движка |
 | `tools\test-subagents.js` | тест логики субагентов на синтетическом DSH_HOME |
@@ -421,7 +421,7 @@ powershell -ExecutionPolicy Bypass -File .\release.ps1 -Version 1.0
 powershell -ExecutionPolicy Bypass -File .\tools\audit-release.ps1
 
 # установщик
-powershell -ExecutionPolicy Bypass -File .\build-installer.ps1 -Version 1.0.11
+powershell -ExecutionPolicy Bypass -File .\build-installer.ps1 -Version 1.0.12
 ```
 
 В архив/репозиторий не должны попадать `config.json`, логи, `selftest-*.png`, `dist/`, `_backup/`.
@@ -451,7 +451,7 @@ git config --global user.email "<email>"
 
 git init -b main
 git add .
-git commit -m "DSH Widget 1.0.11"
+git commit -m "DSH Widget 1.0.12"
 ```
 
 Создайте на GitHub пустой репозиторий `dsh-widget`, затем:
@@ -464,10 +464,10 @@ git push -u origin main
 Публикация запускается тегом версии:
 
 ```powershell
-git tag -a v1.0.11 -m "DSH Widget 1.0.11"
-git push origin v1.0.11
+git tag -a v1.0.12 -m "DSH Widget 1.0.12"
+git push origin v1.0.12
 ```
 
-`.github/workflows/release.yml` соберёт `dsh-widget-1.0.11.zip`, `DSHWidget-Setup-1.0.11.exe` и
+`.github/workflows/release.yml` соберёт `dsh-widget-1.0.12.zip`, `DSHWidget-Setup-1.0.12.exe` и
 `SHA256SUMS.txt`, затем создаст GitHub Release. Вручную прикреплять файлы и ставить `gh` не нужно.
 CI-проверка запускает тесты движка и проверку кодировки при каждом push.

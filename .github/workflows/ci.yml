@@ -28,6 +28,13 @@ jobs:
           node tools/test-content.js
           node tools/test-widgetdir.mjs
 
+      - name: Тесты интерфейса
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-maxsessions.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-text-rendering.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools/test-settings-ui.ps1
+
       - name: Проверить кодировку и синтаксис PowerShell
         shell: pwsh
         run: |

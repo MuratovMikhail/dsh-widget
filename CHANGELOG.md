@@ -2,6 +2,24 @@
 
 # Changelog
 
+## 1.0.12 — 2026-12-09
+
+### Added
+
+- "How many sessions to show at once" now accepts up to five sessions (was three). The default stays at three.
+
+### Changed
+
+- "Settings" and "About" are now drawn entirely by the widget itself: all text is rendered by GDI+ with explicit anti-aliasing and no native WinForms controls, so labels stay smooth on any Windows regardless of ClearType and DWM composition. Dropdowns, steppers, the opacity slider and the API key field are custom too.
+
+### Fixed
+
+- On Windows 11, text in "Settings" and "About" is no longer drawn without anti-aliasing (the "staircase" look).
+
+### Tests
+
+- `tools/test-maxsessions.ps1`, `tools/test-text-rendering.ps1`, `tools/test-settings-ui.ps1`.
+
 ## 1.0.11 — 2026-11-17
 
 ### Added
