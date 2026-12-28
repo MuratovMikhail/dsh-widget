@@ -1962,7 +1962,7 @@ function Show-SettingsWindow {
     $form.BackColor = $script:clrBg
     if ($script:cardVisible -and -not $form.Visible) { $form.Show() }
 
-    try { Invoke-EngineJson '/balance/refresh' | Out-Null } catch { }
+    try { Invoke-EngineJson '/balance/refresh' -TimeoutMs 20000 | Out-Null } catch { }
 
     Update-Snapshot
     $form.Invalidate()
@@ -2065,7 +2065,7 @@ $miAbout.Add_Click({ Show-AboutWindow })
 
 $miBalance = New-Object System.Windows.Forms.MenuItem((T 'Обновить баланс'))
 $miBalance.Add_Click({
-    try { Invoke-EngineJson '/balance/refresh' | Out-Null } catch { }
+    try { Invoke-EngineJson '/balance/refresh' -TimeoutMs 20000 | Out-Null } catch { }
     Update-Snapshot
 })
 
@@ -2118,11 +2118,15 @@ function Set-Autostart([bool]$enable) {
 
 $script:missedPolls = 0
 
-# Все запросы к движку — через один helper с коротким таймаутом (Invoke-LocalHttpText):
-# локальный движок отвечает за миллисекунды; если он занят/перезапускается, UI не должен
-# висеть на запросе — тик таймера просто опросит снова.
-function Invoke-EngineJson([string]$path, [string]$method = 'GET', [string]$body = $null) {
-    $raw = Invoke-LocalHttpText $path $method $body 1200
+# Все запросы к движку — через один helper с коротким таймаутом по умолчанию
+# (Invoke-LocalHttpText): локальный движок отвечает за миллисекунды; если он занят или
+# перезапускается, UI не должен висеть на запросе — тик таймера просто опросит снова.
+# Исключение — /balance/refresh: движок сам ходит во внешний HTTPS с лимитом 15 с
+# (AbortSignal.timeout(15000) в fetchBalanceFromPlatform/FromApiKey), поэтому вызов
+# refresh передаёт отдельный длинный TimeoutMs (20000), иначе UI бросал бы запрос
+# раньше, чем движок успевал получить ответ, и результат не дожидался.
+function Invoke-EngineJson([string]$path, [string]$method = 'GET', [string]$body = $null, [int]$TimeoutMs = 1200) {
+    $raw = Invoke-LocalHttpText $path $method $body $TimeoutMs
     return ($raw | ConvertFrom-Json)
 }
 
@@ -2136,8 +2140,15 @@ function Update-Snapshot {
         # Акцент Windows меняется отдельно от темы — сравниваем и его, иначе спиннер не перекрасится.
         $accentNow = $null
         if ($hc -or [bool]$script:config.accentBar) { $accentNow = Get-SystemAccentColor }
-        $accentChanged = [bool]($accentNow -and $script:accentColor -and ($accentNow.ToArgb() -ne $script:accentColor.ToArgb()))
-        if ($accentChanged) { Write-WidgetLog ('accent: #' + $accentNow.R.ToString('X2') + $accentNow.G.ToString('X2') + $accentNow.B.ToString('X2')) }
+        # Сравниваем нормализованные ключи в обе стороны: появление акцента (было $null —
+        # все источники временно недоступны) и его исчезновение тоже считаются изменением.
+        # Когда accentBar выключен и оба ключа $null, changed=false — лишней перерисовки нет.
+        $accentOldKey = $null
+        if ($script:accentColor) { $accentOldKey = [int]$script:accentColor.ToArgb() }
+        $accentNewKey = $null
+        if ($accentNow) { $accentNewKey = [int]$accentNow.ToArgb() }
+        $accentChanged = ($accentOldKey -ne $accentNewKey)
+        if ($accentChanged -and $null -ne $accentNewKey) { Write-WidgetLog ('accent: #' + $accentNow.R.ToString('X2') + $accentNow.G.ToString('X2') + $accentNow.B.ToString('X2')) }
         if ($want -ne $script:theme -or $hc -ne $script:highContrast -or $accentChanged) {
             Set-ThemePalette $want
             $form.BackColor = $script:clrBg

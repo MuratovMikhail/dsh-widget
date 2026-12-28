@@ -1577,9 +1577,20 @@ $usStart = $uiCard.IndexOf('function Update-Snapshot {')
 $usEnd = $uiCard.IndexOf("`nfunction ", $usStart + 10)
 if ($usEnd -lt 0) { $usEnd = $uiCard.Length }
 $us = $uiCard.Substring($usStart, $usEnd - $usStart)
-Assert-True ($us -cmatch '\$accentChanged = \[bool\]\(\$accentNow -and \$script:accentColor') 'Update-Snapshot still detects a changed system accent'
-Assert-True ($us -cmatch 'if \(\$want -ne \$script:theme -or \$hc -ne \$script:highContrast -or \$accentChanged\) \{\s*Set-ThemePalette \$want') 'changed accent re-runs Set-ThemePalette (both states get the new accent, none stays stale)'
+Assert-True ($us -cmatch '\$accentOldKey = \$null') 'Update-Snapshot normalises the old accent to a null/ARGB key'
+Assert-True ($us -cmatch 'if \(\$script:accentColor\) \{ \$accentOldKey = \[int\]\$script:accentColor\.ToArgb\(\) \}') 'old accent key is ARGB when an accent was known (null otherwise)'
+Assert-True ($us -cmatch '\$accentNewKey = \$null') 'new accent key is normalised the same way'
+Assert-True ($us -cmatch 'if \(\$accentNow\) \{ \$accentNewKey = \[int\]\$accentNow\.ToArgb\(\) \}') 'new accent key is ARGB when Windows reports an accent (null otherwise)'
+Assert-True ($us -cmatch '\$accentChanged = \(\$accentOldKey -ne \$accentNewKey\)') 'changed compares normalised keys in both directions (accent appearance and disappearance are detected)'
+Assert-True ($us -cmatch 'if \(\$accentChanged -and \$null -ne \$accentNewKey\) \{ Write-WidgetLog') 'new non-empty accent is logged only when it actually changed'
+Assert-True (-not ($us -cmatch '\$accentChanged = \[bool\]\(\$accentNow -and \$script:accentColor')) 'old one-way accent comparison (both non-null only) is gone'
+Assert-True ($us -cmatch 'if \(\$want -ne \$script:theme -or \$hc -ne \$script:highContrast -or \$accentChanged\) \{\s*Set-ThemePalette \$want') 'changed accent in either direction re-runs Set-ThemePalette (working+subagents+fallback recalculated)'
 Assert-True ($us -cmatch '\$accentNow = Get-SystemAccentColor') 'accent is re-read from Windows when accentBar/highContrast is active'
+# Изолированная проверка той же формулы нормализации: null/ARGB, появление, исчезновение, равенство.
+foreach ($acCase in @(@($null, $null, $false, 'both null (accentBar off) -> no change, no extra repaint'), @($null, 123, $true, 'accent appears after being unavailable -> changed'), @(123, $null, $true, 'accent disappears -> changed'), @(123, 123, $false, 'same accent -> no change'), @(123, 456, $true, 'different accent -> changed'))) {
+    $acChanged = ($acCase[0] -ne $acCase[1])
+    Assert-Equal $acChanged $acCase[2] ('accent normalisation: ' + $acCase[3])
+}
 
 # ================================================================== 9. СТАРТ: ПЕРВЫЙ КАДР НЕ ЖДЁТ СЕТЬ
 
@@ -1589,7 +1600,15 @@ Assert-True (-not ($uiBoot -cmatch 'New-Object System\.Net\.WebClient')) 'no Web
 Assert-True ($uiBoot -cmatch 'function Invoke-LocalHttpText\(') 'short-timeout local HTTP helper exists'
 Assert-True ($uiBoot -cmatch '\$req\.Timeout = \$timeoutMs' -and $uiBoot -cmatch '\$req\.ReadWriteTimeout = \$timeoutMs') 'helper sets both Timeout and ReadWriteTimeout'
 Assert-True ($uiBoot -cmatch 'Invoke-LocalHttpText ''/health'' ''GET'' \$null 600') 'Test-Engine uses a short 600 ms timeout for /health'
-Assert-True ($uiBoot -cmatch '\$raw = Invoke-LocalHttpText \$path \$method \$body 1200') 'engine JSON requests use a 1200 ms timeout (GET and POST)'
+Assert-True ($uiBoot -cmatch 'function Invoke-EngineJson\(\[string\]\$path, \[string\]\$method = ''GET'', \[string\]\$body = \$null, \[int\]\$TimeoutMs = 1200\)') 'Invoke-EngineJson has an optional TimeoutMs parameter with the short 1200 ms default'
+Assert-True ($uiBoot -cmatch '\$raw = Invoke-LocalHttpText \$path \$method \$body \$TimeoutMs') 'Invoke-EngineJson passes its TimeoutMs through to Invoke-LocalHttpText'
+Assert-True ($uiBoot -cmatch '\$raw = Invoke-LocalHttpText ''/health'' ''GET'' \$null 600') 'health checks stay short (600 ms) and are not given the long timeout'
+Assert-Equal @([regex]::Matches($uiBoot, "Invoke-EngineJson '/balance/refresh' -TimeoutMs 20000")).Count 2 '/balance/refresh calls (after Save and from tray/card menu) use the long 20000 ms timeout'
+Assert-Equal @([regex]::Matches($uiBoot, "Invoke-EngineJson '/balance/refresh'")).Count 2 'exactly two /balance/refresh call sites exist and both carry the long timeout (none left on the 1200 ms default)'
+Assert-Equal @([regex]::Matches($uiBoot, '-TimeoutMs 20000')).Count 2 'no other engine call uses the long timeout — status/ack/refresh stay on their own defaults'
+$engineRawBoot = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'widget-engine.js'), [System.Text.Encoding]::UTF8)
+Assert-Equal @([regex]::Matches($engineRawBoot, 'AbortSignal\.timeout\(15000\)')).Count 2 'engine balance fetches are each limited to 15000 ms (platform + API key)'
+Assert-True (20000 -gt 15000) 'UI refresh timeout (20000 ms) exceeds the engine server-side balance limit (15000 ms) with margin'
 $shownStart = $uiBoot.IndexOf('$form.Add_Shown({')
 $shownEnd = $uiBoot.IndexOf("`n})", $shownStart)
 $shownBlock = ''

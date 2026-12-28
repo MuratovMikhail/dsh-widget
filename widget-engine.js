@@ -693,7 +693,11 @@ function refreshFile(entry) {
   if (rec.size === st.size && rec.mtimeMs === st.mtimeMs) return false
 
   // Журнал переписали целиком (компакция/новая версия формата) — начинаем заново.
-  if (st.size < rec.offset) {
+  // Сравниваем и с максимальным уже наблюдённым размером rec.size: если в файле оставался
+  // недописанный хвост (offset < size) и файл сжали в размер между offset и старым size,
+  // то st.size < offset ложно, но это всё равно переписывание — старые данные невалидны.
+  // Обычный append (st.size >= rec.size >= rec.offset) сюда не попадает.
+  if (st.size < rec.size || st.size < rec.offset) {
     rec.state = blankState(file)
     rec.offset = 0
     rec.remainder = ''

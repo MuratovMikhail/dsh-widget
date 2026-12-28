@@ -355,6 +355,51 @@ async function main() {
     check(!!sComp && findSession(sComp, 'fast-compacted').status === 'working', 'A6: компакция (файл стал меньше offset) — состояние файла сброшено, новый контент применён')
     check(!findSession(sComp, 'fast-incomplete'), 'A6: старые данные усечённого журнала не остались в снимке')
     check(!!findSession(sComp, 'fast-parent') && !!findSession(sComp, 'fast-garbage'), 'A6: другие журналы не задеты компакцией')
+
+    // (g) shrink между offset и старым size при недописанном хвосте.
+    // Файл: [полные фреймы oldBuf][недописанный хвост P]; offset = len(oldBuf) < старый size.
+    // Затем файл переписан более коротким валидным содержимым newBuf длины L, где
+    // offset < L < старый size. Старое условие st.size < rec.offset ложно (L > offset),
+    // поэтому state не сбрасывался; правильное сравнение с rec.size ловит переписывание.
+    const truncOldFile = sessionFile(homeF, 'session-fast-trunc-shrink')
+    const truncOldRecs = [
+      { type: 'session', version: 4, id: 'fast-trunc-old', createdAt: Date.now() - 10000, cwd: 'C:\\test', delegationDepth: 0 },
+      { type: 'session/title', seq: 1, time: Date.now() - 9500, data: { title: 'Старое состояние' } },
+      { type: 'turn/start', seq: 2, time: Date.now() - 9000, data: { turn: 1 } },
+      { type: 'step/start', seq: 3, time: Date.now() - 1200, data: { turn: 1, step: 1 } },
+      { type: 'tool/call', seq: 4, time: Date.now() - 900, data: { turn: 1, step: 1, callId: 'tr1', name: 'pwsh', arguments: '{"description":"Старое состояние"}' } },
+    ]
+    const truncOldBuf = Buffer.concat(truncOldRecs.map(frame))
+    const truncNewRecs = [
+      { type: 'session', version: 4, id: 'fast-trunc-new', createdAt: Date.now() - 8000, cwd: 'C:\\test', delegationDepth: 0 },
+      { type: 'session/title', seq: 1, time: Date.now() - 7500, data: { title: 'Новое состояние' } },
+      { type: 'turn/start', seq: 2, time: Date.now() - 7000, data: { turn: 1 } },
+      { type: 'step/start', seq: 3, time: Date.now() - 1000, data: { turn: 1, step: 1 } },
+      { type: 'tool/call', seq: 4, time: Date.now() - 800, data: { turn: 1, step: 1, callId: 'tr2', name: 'pwsh', arguments: '{"description":"Новое состояние"}' } },
+    ]
+    let truncNewBuf = Buffer.concat(truncNewRecs.map(frame))
+    while (truncNewBuf.length <= truncOldBuf.length) {
+      truncNewRecs.push({ type: 'assistant/message', seq: truncNewRecs.length + 1, time: Date.now() - 500, data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: crypto.randomBytes(160).toString('base64') }] } } })
+      truncNewBuf = Buffer.concat(truncNewRecs.map(frame))
+    }
+    const truncP = truncNewBuf.length - truncOldBuf.length + 5
+    const truncDummy = frame({ type: 'assistant/message', seq: 99, time: Date.now(), data: { turn: 1, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: crypto.randomBytes(Math.max(300, truncP)).toString('base64') }] } } })
+    check(truncNewBuf.length > truncOldBuf.length && truncNewBuf.length < truncOldBuf.length + truncP, 'A7 setup: len(new) между offset и старым size')
+    fs.writeFileSync(truncOldFile, Buffer.concat([truncOldBuf, truncDummy.subarray(0, truncP)]))
+    const sTrunc1 = await waitUntil(async () => {
+      const s = await request(portF, 'GET', '/status')
+      const v = findSession(s, 'fast-trunc-old')
+      return v && v.status === 'working' ? s : null
+    }, 6000, 'fast-trunc-old должна быть working (полные фреймы + недописанный хвост)')
+    check(!!sTrunc1, 'A7: файл [полные фреймы][недописанный хвост] прочитан, старая сессия working')
+    fs.writeFileSync(truncOldFile, truncNewBuf) // truncate + rewrite меньшим размером (между offset и старым size)
+    const sTrunc2 = await waitUntil(async () => {
+      const s = await request(portF, 'GET', '/status')
+      const v = findSession(s, 'fast-trunc-new')
+      return v && v.status === 'working' ? s : null
+    }, 6000, 'после shrink-переписывания должна появиться fast-trunc-new')
+    check(!!sTrunc2 && findSession(sTrunc2, 'fast-trunc-new').status === 'working', 'A7: rewrite в размер между offset и старым size — новый контент прочитан')
+    check(!findSession(sTrunc2, 'fast-trunc-old'), 'A7: старое состояние сброшено (fast-trunc-old отсутствует после shrink-переписывания)')
   } finally {
     stopEngine(engF)
     await sleep(200)
