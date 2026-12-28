@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes are provided for the current **1.x** release line; the current release is **1.0.11**.
+Security fixes are provided for the current **1.x** release line; the current release is **1.0.12**.
 
 ## Reporting a vulnerability
 
@@ -20,7 +20,7 @@ DSH Widget runs locally on Windows. It:
 - starts a local HTTP engine on `127.0.0.1`;
 - stores settings in `config.json` next to the app.
 
-The engine checks `Origin` and `Host` (requests with an `Origin` header or a foreign `Host` get 403) and is intended for loopback use only. In the current version **1.0.11** it provides no authentication token, so other processes running as the same Windows user can send requests to it. This is a known limitation, not a remote vulnerability.
+The engine checks `Origin` and `Host` (requests with an `Origin` header or a foreign `Host` get 403) and is intended for loopback use only. In the current version **1.0.12** it provides no authentication token, so other processes running as the same Windows user can send requests to it. This is a known limitation, not a remote vulnerability.
 
 ## API keys and logs
 
@@ -28,7 +28,7 @@ A custom DeepSeek API key is stored in plain text in `config.json`, like the oth
 
 ## Installer
 
-The **1.0.11** installer is **not code-signed**. Windows SmartScreen may show "Unknown publisher". Verify the SHA-256 checksum published with the GitHub release (`SHA256SUMS.txt`) before running it.
+The **1.0.12** installer is **not code-signed**. Windows SmartScreen may show "Unknown publisher". Verify the SHA-256 checksum published with the GitHub release (`SHA256SUMS.txt`) before running it.
 
 ## No telemetry
 

@@ -12,6 +12,7 @@ try {
     if (-not $root) { throw 'Архив пуст' }
     $required = @(
         'widget-ui.ps1',
+        'widget-dialogs.ps1',
         'widget-engine.js',
         'VERSION',
         'tools\status.ps1',

@@ -24,14 +24,15 @@ param(
     [ValidateSet('', 'system', 'light', 'dark')]
     [string]$DemoTheme = '',
     [ValidateSet('', 'en', 'ru', 'zh-CN')]
-    [string]$DemoLang = ''
+    [string]$DemoLang = '',
+    [int]$AutoCloseMs = 900
 )
 
 $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $script:configPath = Join-Path $scriptDir 'config.json'
 $script:enginePath = Join-Path $scriptDir 'widget-engine.js'
-$script:appVersion = '1.0.11'
+$script:appVersion = '1.0.12'
 $versionFile = Join-Path $scriptDir 'VERSION'
 if (Test-Path -LiteralPath $versionFile) {
     try {
@@ -94,12 +95,19 @@ if (Test-Path -LiteralPath $script:configPath) {
 if ($Port -gt 0) { $script:config.port = $Port }
 $script:port = [int]$script:config.port
 
-function Save-Config {
+# Возвращает $true/$false: диалогу настроек нужен проверяемый результат записи,
+# чтобы при ошибке остаться открытым и не потерять введённые значения.
+function Save-ConfigChecked {
     try {
         # $script:config содержит только ключи из $defaults, поэтому мусор из старых версий в файл не попадает.
         $json = $script:config | ConvertTo-Json -Depth 4
         [System.IO.File]::WriteAllText($script:configPath, $json, (New-Object System.Text.UTF8Encoding($false)))
-    } catch { }
+        return $true
+    } catch { return $false }
+}
+
+function Save-Config {
+    [void](Save-ConfigChecked)
 }
 
 # ------------------------------------------------------------------ язык
@@ -153,6 +161,9 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName Microsoft.VisualBasic
 [System.Windows.Forms.Application]::EnableVisualStyles()
+# Глобальная политика текста для WinForms: системный GDI TextRenderer (UseCompatibleTextRendering=false)
+# до создания первых контролов. Диалоги дополнительно выставляют это свойство каждому контролу.
+[System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
 
 if (-not ('DshCardForm' -as [type])) {
     Add-Type -ReferencedAssemblies 'System.Windows.Forms', 'System.Drawing' -TypeDefinition @'
@@ -341,29 +352,6 @@ public static class DshNative
     }
 }
 
-// Тёмное оформление выпадающих списков: системный белый фон здесь не годится.
-public class DshDarkColorTable : ProfessionalColorTable
-{
-    static readonly Color Bg = Color.FromArgb(255, 29, 30, 34);
-    static readonly Color Hover = Color.FromArgb(255, 45, 48, 56);
-    public override Color ToolStripDropDownBackground { get { return Bg; } }
-    public override Color ImageMarginGradientBegin { get { return Bg; } }
-    public override Color ImageMarginGradientMiddle { get { return Bg; } }
-    public override Color ImageMarginGradientEnd { get { return Bg; } }
-    public override Color MenuItemSelected { get { return Hover; } }
-    public override Color MenuItemBorder { get { return Hover; } }
-    public override Color MenuBorder { get { return Color.FromArgb(255, 58, 61, 70); } }
-}
-
-public class DshDarkMenuRenderer : ToolStripProfessionalRenderer
-{
-    public DshDarkMenuRenderer() : base(new DshDarkColorTable()) { }
-    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-    {
-        e.TextColor = Color.FromArgb(255, 230, 232, 238);
-        base.OnRenderItemText(e);
-    }
-}
 '@
 }
 
@@ -419,15 +407,40 @@ function Get-NodePath {
 $script:nodePath = Get-NodePath
 $script:engineProc = $null
 
-function Test-Engine {
-    $wc = $null
+# Короткий локальный HTTP-запрос к движку. WebClient не даёт задать таймаут (по умолчанию
+# 100 с — UI мог «призрачным контуром» ждать холодный движок), поэтому HttpWebRequest
+# с явными Timeout/ReadWriteTimeout. Таймаут обязателен: UI-поток не должен ждать движок
+# дольше timeoutMs, а следующий тик таймера просто опросит снова.
+function Invoke-LocalHttpText([string]$path, [string]$method = 'GET', [string]$body = $null, [int]$timeoutMs = 1200) {
+    $req = [System.Net.HttpWebRequest]::Create("http://127.0.0.1:$($script:port)$path")
+    $req.Proxy = $null
+    $req.Method = $method
+    $req.Timeout = $timeoutMs
+    $req.ReadWriteTimeout = $timeoutMs
+    $req.KeepAlive = $false
+    $req.AllowAutoRedirect = $false
+    if ($method -eq 'POST') {
+        $req.ContentType = 'application/json'
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes([string]$body)
+        $req.ContentLength = $bytes.Length
+        $stream = $req.GetRequestStream()
+        try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    }
+    $resp = $null
     try {
-        $wc = New-Object System.Net.WebClient
-        $wc.Proxy = $null
-        $wc.Encoding = [System.Text.Encoding]::UTF8
-        $raw = $wc.DownloadString("http://127.0.0.1:$($script:port)/health")
+        $resp = $req.GetResponse()
+        $reader = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+        try { return $reader.ReadToEnd() } finally { $reader.Dispose() }
+    } finally {
+        if ($resp) { $resp.Dispose() }
+    }
+}
+
+function Test-Engine {
+    try {
+        $raw = Invoke-LocalHttpText '/health' 'GET' $null 600
         return ($raw -match '"ok"\s*:\s*true')
-    } catch { return $false } finally { if ($wc) { $wc.Dispose() } }
+    } catch { return $false }
 }
 
 function Start-Engine {
@@ -651,7 +664,11 @@ function Set-ThemePalette([string]$theme) {
             # Спиннеру достаточно 3:1, названию (мелкий текст) — 4.5:1.
             $script:accentSpinner = Get-ReadableAccent $accent $script:clrBg 3.0
             $script:clrTitle = Get-ReadableAccent $accent $script:clrBg 4.5
+            # Системный акцент — для обоих «крутящихся» состояний: working и subagents.
+            # Иначе при появлении субагентов спиннер оставался бы фиолетовым из палитры,
+            # хотя название и активные точки субагентов уже используют акцент Windows.
             $script:accentByState['working'] = $script:accentSpinner
+            $script:accentByState['subagents'] = $script:accentSpinner
         }
     }
 }
@@ -663,6 +680,10 @@ Set-ThemePalette (Get-EffectiveTheme)
 
 $script:snap = $null
 $script:engineOk = $false
+# Стартовый placeholder «Подключаюсь…» только для обычного запуска: в SelfTest его нет
+# (демо/ошибки SelfTest показывают свои состояния как раньше). Снимается первым же
+# реальным опросом движка — успешным или неудачным.
+$script:startupPending = -not [bool]$SelfTest
 $script:dshRunning = $true
 $script:lastDshCheck = [DateTime]::MinValue
 $script:lastThemeCheck = [DateTime]::MinValue
@@ -705,6 +726,10 @@ $SUB_LINE_H = 16
 # ------------------------------------------------------------------ текст
 
 function Get-StatusText($primary, $engineOk) {
+    # Стартовый кадр: движок штатно поднимается, неудачи ещё не было — нейтральный
+    # локализованный статус загрузки вместо ложной тревоги «Нет связи с движком».
+    # startupPending снимается первым реальным опросом (см. Update-Snapshot).
+    if ($script:startupPending) { return @{ status = (T 'Подключаюсь…'); detail = (T 'Загружаю состояние…'); state = 'idle' } }
     if (-not $engineOk) { return @{ status = (T 'Нет связи с движком'); detail = (T 'Перезапускаю…'); state = 'offline' } }
     if (-not $primary) {
         if ($script:dshRunning) { return @{ status = (T 'Нет активных задач'); detail = (T 'Запустите сессию в DSH'); state = 'idle' } }
@@ -1013,7 +1038,7 @@ function Update-ViewCache {
 
 function Get-ViewKey {
     $snap = $script:snap
-    $parts = @($script:projectLabel, [string]$script:engineOk, [string]$script:dshRunning, [string]$script:theme, [string]$script:overflowCount)
+    $parts = @($script:projectLabel, [string]$script:engineOk, [string]$script:startupPending, [string]$script:dshRunning, [string]$script:theme, [string]$script:overflowCount)
     if ($snap -and $snap.balance) {
         $parts += ([string]$snap.balance.enabled + ':' + [string]$snap.balance.amount + ':' + [string]$snap.balance.ok)
     }
@@ -1309,7 +1334,7 @@ $form.Width = $CARD_W
 $form.Height = $CARD_H
 $form.BackColor = $script:clrBg
 $form.TopMost = [bool]$script:config.topMost
-        $form.Opacity = [double]([math]::Max(50, [math]::Min(100, [int]$script:config.opacity))) / 100.0
+        $form.Opacity = [double]([math]::Max(10, [math]::Min(100, [int]$script:config.opacity))) / 100.0
 
 function Get-DefaultPosition {
     $wa = Get-CardWorkingArea
@@ -1749,831 +1774,227 @@ function Send-Ack([string]$id) {
 
 # ------------------------------------------------------------------ настройки
 
-# Поле ключа нужно только для источника «Свой ключ»; остальное время не мозолит глаза.
-function Update-SettingsKeyVisibility {
-    $ui = $script:settingsKeyUi
-    if (-not $ui) { return }
-    $show = ([int]$ui.Source.Index -eq 1)
-    if ($ui.Label) { $ui.Label.Visible = $show }
-    if ($ui.Hint) { $ui.Hint.Visible = $show }
-    if ($ui.Link) { $ui.Link.Visible = $show }
-    if ($ui.Box -and $ui.Box.Parent) { $ui.Box.Parent.Visible = $show }
-}
+# Модуль представления диалогов: только функции. Окна — штатные WinForms-контролы
+# (системная рамка/шрифт/цвета); WPF не подключается. Config и побочные эффекты — в контроллере.
+. (Join-Path $scriptDir 'widget-dialogs.ps1')
 
-function Show-SettingsWindow {
-    param([int]$AutoCloseMs = 0, [string]$ShotPath = '', [switch]$SaveOnClose)
-
-    $bg = $script:clrBg
-    $fg = $script:clrText
-    $dim = $script:clrDim
-    $fieldBg = $script:clrField
-    $btnBg = $script:clrButton
-    $line = $script:clrBorder
-    $fieldLine = [System.Drawing.Color]::FromArgb(255, 58, 61, 70)
-
-    $W = 680; $H = 660
-    $left = 24; $right = 356
-    $colW = 300
-
-    $pluginInstalled = $false
+function Test-BridgePluginInstalled {
+    $installed = $false
     try {
         $dshHome = Get-DshHome
         if ($dshHome) {
             $manifest = Join-Path (Join-Path (Join-Path $dshHome 'profiles') 'desktop') 'package.json'
             if (Test-Path -LiteralPath $manifest) {
                 $pkg = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
-                $pluginInstalled = @($pkg.dsh.profile.bundles) -contains '@local/dsh-widget-bridge'
+                $installed = @($pkg.dsh.profile.bundles) -contains '@local/dsh-widget-bridge'
             }
         }
     } catch { }
+    return $installed
+}
 
-    $dlg = New-Object DshCardForm
-    $dlg.Width = $W; $dlg.Height = $H
-    $dlg.BackColor = $bg
-    $dlg.TopMost = $false
-    $dlg.ShowInTaskbar = $true
-    $dlg.Text = T 'Настройки виджета'
-    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-    if ($script:appIcon) { $dlg.Icon = $script:appIcon }
-    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
-    $dlg.MaximizeBox = $false
-    $dlg.MinimizeBox = $false
-    $dlg.Add_HandleCreated({
-        try {
-            if (-not [DshNative]::RoundCorners($dlg.Handle)) { [DshNative]::ApplyRoundRegion($dlg.Handle, $dlg.Width, $dlg.Height, 14) }
-        } catch { }
-    })
-
-    $sectionFont = New-Object System.Drawing.Font($script:fontLabel.FontFamily, 8, [System.Drawing.FontStyle]::Bold)
-    $labelFont = New-Object System.Drawing.Font($script:fontDetail.FontFamily, 9, [System.Drawing.FontStyle]::Regular)
-    $titleFont = New-Object System.Drawing.Font($script:fontTitle.FontFamily, 14, [System.Drawing.FontStyle]::Bold)
-
-    $dlg.Add_Paint({
-        param($sender, $e)
-        $g = $e.Graphics
-        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $g.Clear($bg)
-        $pen = New-Object System.Drawing.Pen($line, 1)
-        $g.DrawLine($pen, 0, 54, $W, 54)
-        $g.DrawLine($pen, 0, $H - 60, $W, $H - 60)
-        $path = New-RoundedPath 0.5 0.5 ($W - 1.5) ($H - 1.5) 13
-        $g.DrawPath($pen, $path)
-        $path.Dispose(); $pen.Dispose()
-    })
-
-    $beginDrag = {
-        param($sender, $e)
-        if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-            try { [DshNative]::BeginDrag($dlg.Handle) } catch { }
-        }
-    }
-    $dlg.Add_MouseDown($beginDrag)
-
-    $title = New-Object System.Windows.Forms.Label
-    $title.Text = T 'Настройки виджета'
-    $title.Left = $left; $title.Top = 12; $title.Width = 420; $title.Height = 30
-    $title.ForeColor = $fg; $title.BackColor = $bg
-    $title.Font = $titleFont
-    $title.Add_MouseDown($beginDrag)
-    $dlg.Controls.Add($title)
-
-    $btnClose = New-Object System.Windows.Forms.Label
-    $btnClose.Text = '✕'
-    $btnClose.Left = $W - 46; $btnClose.Top = 12; $btnClose.Width = 30; $btnClose.Height = 30
-    $btnClose.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $btnClose.ForeColor = $dim; $btnClose.BackColor = $bg
-    $btnClose.Font = New-Object System.Drawing.Font($script:fontLabel.FontFamily, 11)
-    $btnClose.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnClose.Add_MouseEnter({ $btnClose.ForeColor = $fg; $btnClose.BackColor = $script:clrButton })
-    $btnClose.Add_MouseLeave({ $btnClose.ForeColor = $dim; $btnClose.BackColor = $script:clrBg })
-    $btnClose.Add_Click({ $dlg.Close() })
-    $dlg.Controls.Add($btnClose)
-
-    function New-Section($text, $x, $y) {
-        $text = T $text
-        $l = New-Object System.Windows.Forms.Label
-        $l.Text = $text
-        $l.Left = $x; $l.Top = $y; $l.Width = 300; $l.Height = 16
-        $l.ForeColor = $dim; $l.BackColor = $bg
-        $l.Font = $sectionFont
-        $dlg.Controls.Add($l)
-    }
-
-    function New-Label($text, $x, $y, $w) {
-        $text = T $text
-        $l = New-Object System.Windows.Forms.Label
-        $l.Text = $text
-        $l.Left = $x; $l.Top = $y; $l.Width = $w; $l.Height = 18
-        $l.ForeColor = $fg; $l.BackColor = $bg
-        $l.Font = $labelFont
-        $dlg.Controls.Add($l)
-        return $l
-    }
-
-    function New-Hint($text, $x, $y, $w, $h) {
-        $text = T $text
-        $l = New-Object System.Windows.Forms.Label
-        $l.Text = $text
-        $l.Left = $x; $l.Top = $y; $l.Width = $w; $l.Height = $h
-        $l.ForeColor = $script:clrMuted; $l.BackColor = $bg
-        $l.Font = $script:fontDetail
-        $dlg.Controls.Add($l)
-        return $l
-    }
-
-    function New-LinkLabel($text, $x, $y, $w) {
-        $text = T $text
-        $l = New-Object System.Windows.Forms.LinkLabel
-        $l.Text = $text
-        $l.Left = $x; $l.Top = $y; $l.Width = $w; $l.Height = 16
-        $l.BackColor = $bg
-        $l.Font = $script:fontDetail
-        $l.LinkColor = $script:accentByState['working']
-        $l.ActiveLinkColor = $fg
-        $l.VisitedLinkColor = $script:accentByState['working']
-        $l.LinkBehavior = [System.Windows.Forms.LinkBehavior]::HoverUnderline
-        $dlg.Controls.Add($l)
-        return $l
-    }
-
-    function New-Check($text, $x, $y, $checked) {
-        $text = T $text
-        $c = New-Object System.Windows.Forms.CheckBox
-        $c.Text = $text
-        $c.Left = $x; $c.Top = $y
-        $c.AutoSize = $true
-        $c.Checked = [bool]$checked
-        $c.ForeColor = $fg; $c.BackColor = $bg
-        $c.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $c.Font = $labelFont
-        $c.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $dlg.Controls.Add($c)
-        return $c
-    }
-
-    function New-Radio($text, $x, $y, $checked) {
-        $text = T $text
-        $r = New-Object System.Windows.Forms.RadioButton
-        $r.Text = $text
-        $r.Left = $x; $r.Top = $y
-        $r.AutoSize = $true
-        $r.Checked = [bool]$checked
-        $r.ForeColor = $fg; $r.BackColor = $bg
-        $r.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $r.Font = $labelFont
-        $r.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $dlg.Controls.Add($r)
-        return $r
-    }
-
-    function New-Number($x, $y, $value, $min, $max, $width) {
-        # Не NumericUpDown: его текст сидит на 2 px выше центра и тянет за собой
-        # белые системные кнопки. TextBox центрируется сам, а стрелки рисуем справа.
-        $tb = New-Object System.Windows.Forms.TextBox
-        $tb.Text = [string]([math]::Max($min, [math]::Min($max, $value)))
-        $tb.BackColor = $fieldBg; $tb.ForeColor = $fg
-        $tb.BorderStyle = [System.Windows.Forms.BorderStyle]::None
-        $tb.Font = $labelFont
-        $fieldH = $tb.PreferredHeight + 8
-
-        $wrap = New-Object System.Windows.Forms.Panel
-        $wrap.Left = $x; $wrap.Top = $y; $wrap.Width = $width; $wrap.Height = $fieldH
-        $wrap.BackColor = $fieldBg
-        $dlg.Controls.Add($wrap)
-        $wrap.Add_Paint({
-            $s = $args[0]
-            $g = $args[1].Graphics
-            $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 58, 61, 70), 1)
-            $g.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1)
-            $pen.Dispose()
-        })
-
-        $tb.Left = 6; $tb.Top = 4; $tb.Width = $width - 24; $tb.Height = $tb.PreferredHeight
-        $wrap.Controls.Add($tb)
-
-        $num = [pscustomobject]@{ TextBox = $tb; Min = [int]$min; Max = [int]$max }
-        $num | Add-Member -MemberType ScriptProperty -Name Value -Value {
-            $v = 0
-            [void][int]::TryParse($this.TextBox.Text, [ref]$v)
-            if ($v -lt $this.Min) { $v = $this.Min }
-            if ($v -gt $this.Max) { $v = $this.Max }
-            return $v
-        } -SecondValue {
-            param($v)
-            $iv = [int]$v
-            if ($iv -lt $this.Min) { $iv = $this.Min }
-            if ($iv -gt $this.Max) { $iv = $this.Max }
-            $this.TextBox.Text = [string]$iv
-        }
-        $tb.Tag = $num
-        $tb.Add_KeyPress({
-            $e = $args[1]
-            if (-not [char]::IsDigit($e.KeyChar) -and -not [char]::IsControl($e.KeyChar)) { $e.Handled = $true }
-        })
-        $tb.Add_LostFocus({
-            $s = $args[0]
-            $n = $s.Tag
-            if ($n) { $s.Text = [string]$n.Value }
-        })
-
-        $stepperW = 16
-        $stepper = New-Object System.Windows.Forms.Panel
-        $stepper.Left = $width - $stepperW - 1; $stepper.Top = 1
-        $stepper.Width = $stepperW; $stepper.Height = $fieldH - 2
-        $stepper.BackColor = $fieldBg
-        $stepper.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $stepper.Tag = $num
-        $stepper.Add_Paint({
-            $s = $args[0]
-            $g = $args[1].Graphics
-            $h = $s.Height; $w = $s.Width
-            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-            $linePen = New-Object System.Drawing.Pen($script:clrBorder, 1)
-            $g.DrawLine($linePen, 0, 2, 0, $h - 3)
-            $linePen.Dispose()
-            $chevPen = New-Object System.Drawing.Pen($script:clrDim, 1.5)
-            $chevPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-            $chevPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-            $cx = [math]::Floor($w / 2)
-            $g.DrawLine($chevPen, $cx - 3, [math]::Floor($h * 0.34), $cx, [math]::Floor($h * 0.22))
-            $g.DrawLine($chevPen, $cx, [math]::Floor($h * 0.22), $cx + 3, [math]::Floor($h * 0.34))
-            $g.DrawLine($chevPen, $cx - 3, [math]::Floor($h * 0.66), $cx, [math]::Floor($h * 0.78))
-            $g.DrawLine($chevPen, $cx, [math]::Floor($h * 0.78), $cx + 3, [math]::Floor($h * 0.66))
-            $chevPen.Dispose()
-        })
-        $stepper.Add_MouseDown({
-            $s = $args[0]
-            $num = $s.Tag
-            $delta = if ($args[1].Y -lt ($s.Height / 2)) { 1 } else { -1 }
-            $num.Value = [int]$num.Value + $delta
-        })
-        $wrap.Controls.Add($stepper)
-        $stepper.BringToFront()
-        return $num
-    }
-
-    function New-TextBox($x, $y, $w, $value) {
-        $t = New-Object System.Windows.Forms.TextBox
-        $t.Text = [string]$value
-        $t.BackColor = $fieldBg; $t.ForeColor = $fg
-        $t.BorderStyle = [System.Windows.Forms.BorderStyle]::None
-        $t.Font = $labelFont
-        $th = $t.PreferredHeight
-        $wrap = New-Object System.Windows.Forms.Panel
-        $wrap.Left = $x; $wrap.Top = $y; $wrap.Width = $w; $wrap.Height = $th + 8
-        $wrap.BackColor = $fieldBg
-        $dlg.Controls.Add($wrap)
-        $wrap.Add_Paint({
-            $s = $args[0]
-            $g = $args[1].Graphics
-            $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 58, 61, 70), 1)
-            $g.DrawRectangle($pen, 0, 0, $s.Width - 1, $s.Height - 1)
-            $pen.Dispose()
-        })
-        $t.Left = 6; $t.Top = 4; $t.Width = $w - 16; $t.Height = $th
-        $wrap.Controls.Add($t)
-        return $t
-    }
-
-    function New-Dropdown($x, $y, $w, $items, $selected) {
-        $items = @($items | ForEach-Object { T ([string]$_) })
-        $box = New-Object System.Windows.Forms.Button
-        $box.Left = $x; $box.Top = $y; $box.Width = $w; $box.Height = 28
-        $box.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $box.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
-        $box.BackColor = $fieldBg; $box.ForeColor = $fg
-        $box.FlatAppearance.BorderColor = $fieldLine
-        $box.FlatAppearance.BorderSize = 1
-        $box.FlatAppearance.MouseOverBackColor = $script:clrButton
-        $box.Font = $labelFont
-        $box.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $box.Text = '  ' + $items[[int]$selected]
-
-        $chev = New-Object System.Drawing.Bitmap(12, 8)
-        $cg = [System.Drawing.Graphics]::FromImage($chev)
-        $cg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $cg.Clear([System.Drawing.Color]::Transparent)
-        $cpen = New-Object System.Drawing.Pen($dim, 1.6)
-        $cg.DrawLine($cpen, 1, 1, 6, 6)
-        $cg.DrawLine($cpen, 6, 6, 11, 1)
-        $cpen.Dispose(); $cg.Dispose()
-        $box.Image = $chev
-        $box.ImageAlign = [System.Drawing.ContentAlignment]::MiddleRight
-        $box.TextImageRelation = [System.Windows.Forms.TextImageRelation]::Overlay
-        $box.Padding = New-Object System.Windows.Forms.Padding(0, 0, 12, 0)
-
-        $menu = New-Object System.Windows.Forms.ContextMenuStrip
-        $menu.Renderer = New-Object DshDarkMenuRenderer
-        $menu.ShowImageMargin = $false
-        $menu.ShowCheckMargin = $false
-        $menu.Padding = New-Object System.Windows.Forms.Padding(0, 4, 0, 4)
-        $menu.MinimumSize = New-Object System.Drawing.Size($w, 0)
-
-        $state = [pscustomobject]@{ Index = [int]$selected; Items = $items; Button = $box; OnChange = $null }
-
-        for ($i = 0; $i -lt $items.Count; $i++) {
-            $mi = New-Object System.Windows.Forms.ToolStripMenuItem($items[$i])
-            $mi.Tag = $i
-            $mi.Font = $labelFont
-            $mi.Padding = New-Object System.Windows.Forms.Padding(10, 3, 10, 3)
-            $mi.Add_Click({
-                $item = $args[0]
-                $ctx = $item.Owner.Tag
-                $idx = [int]$item.Tag
-                $ctx.State.Index = $idx
-                $ctx.Box.Text = '  ' + $ctx.Items[$idx]
-                if ($ctx.State.OnChange) { & $ctx.State.OnChange $idx }
-                if ($ctx.OnChange) { & $ctx.OnChange $idx }
-            })
-            [void]$menu.Items.Add($mi)
-        }
-
-        $ctx = @{ State = $state; Box = $box; Items = $items; OnChange = $null }
-        $menu.Tag = $ctx
-        $box.Tag = $menu
-        $box.Add_Click({
-            $b = $args[0]
-            $m = $b.Tag
-            if ($m) {
-                $pt = $b.PointToScreen((New-Object System.Drawing.Point(0, $b.Height)))
-                $m.Show($pt)
-            }
-        })
-        $dlg.Controls.Add($box)
-        return $state
-    }
-
-    function Set-Dropdown($dd, [int]$index) {
-        $dd.Index = $index
-        $dd.Button.Text = '  ' + $dd.Items[$index]
-    }
-
-    function New-Button($text, $x, $y, $w, $h, $back, $fore, $border) {
-        $text = T $text
-        $b = New-Object System.Windows.Forms.Button
-        $b.Text = $text
-        $b.Left = $x; $b.Top = $y; $b.Width = $w; $b.Height = $h
-        $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
-        $b.BackColor = $back; $b.ForeColor = $fore
-        $b.FlatAppearance.BorderColor = $border
-        $b.FlatAppearance.BorderSize = 1
-        $b.FlatAppearance.MouseOverBackColor = $script:clrButton
-        $b.FlatAppearance.MouseDownBackColor = $line
-        $b.Font = $labelFont
-        $b.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $dlg.Controls.Add($b)
-        return $b
-    }
-
-    # ---------------- левая колонка
-    New-Section 'ЗАПУСК' $left 72
-    $modeCurrent = [string]$script:config.launchMode
-    if ($modeCurrent -ne 'plugin' -and $modeCurrent -ne 'startup' -and $modeCurrent -ne 'manual') {
-        $modeCurrent = if ($pluginInstalled) { 'plugin' } else { 'manual' }
-    }
-    # Без плагина режим «вместе с DSH» недоступен: не даём выбрать его и получить ошибку.
-    if ($modeCurrent -eq 'plugin' -and -not $pluginInstalled) { $modeCurrent = 'manual' }
-
-    $rbPlugin = New-Radio 'Вместе с DeepSeek Harness' $left 96 ($modeCurrent -eq 'plugin')
-    if ($pluginInstalled) {
-        $startupTop = 120; $manualTop = 144; $hintTop = 170
-    } else {
-        # Недоступный режим не показываем серым огрызком — объясняем в подсказке.
-        $rbPlugin.Visible = $false
-        $startupTop = 96; $manualTop = 120; $hintTop = 146
-    }
-    $rbStartup = New-Radio 'При входе в Windows' $left $startupTop ($modeCurrent -eq 'startup')
-    $rbManual = New-Radio 'Только вручную, по ярлыку' $left $manualTop ($modeCurrent -eq 'manual')
-
-    $lblModeHint = New-Hint '' $left $hintTop 300 64
-    $baseHints = @{
-        plugin  = T 'Виджет откроется вместе с DSH и закроется вместе с ним.'
-        startup = T 'Виджет будет работать всегда, даже если DSH закрыт.'
-        manual  = T 'Запуск только ярлыком из «Пуск». Автозапуска нет.'
-    }
-    $pluginNote = if (-not $pluginInstalled) {
+function Get-SettingsDialogStrings {
+    param([bool]$PluginInstalled)
+    $pluginNote = if (-not $PluginInstalled) {
         T 'Плагин не установлен: режим «вместе с DSH» недоступен. Переустановите виджет.'
     } else { '' }
-    $script:settingsHints = @{
-        plugin  = $baseHints.plugin
-        startup = if ($pluginNote) { $pluginNote + "`n" + $baseHints.startup } else { $baseHints.startup }
-        manual  = if ($pluginNote) { $pluginNote + "`n" + $baseHints.manual } else { $baseHints.manual }
+    $hintPlugin = T 'Виджет откроется вместе с DSH и закроется вместе с ним.'
+    $hintStartup = T 'Виджет будет работать всегда, даже если DSH закрыт.'
+    $hintManual = T 'Запуск только ярлыком из «Пуск». Автозапуска нет.'
+    if ($pluginNote) {
+        $hintStartup = $pluginNote + "`n" + $hintStartup
+        $hintManual = $pluginNote + "`n" + $hintManual
     }
-    $lblModeHint.Text = $script:settingsHints[$modeCurrent]
-    $script:modeHintLabel = $lblModeHint
-    $rbPlugin.Add_Click({ $script:modeHintLabel.Text = $script:settingsHints['plugin'] })
-    $rbStartup.Add_Click({ $script:modeHintLabel.Text = $script:settingsHints['startup'] })
-    $rbManual.Add_Click({ $script:modeHintLabel.Text = $script:settingsHints['manual'] })
+    return @{
+        Title              = T 'Настройки виджета'
+        GroupLaunch        = T 'Запуск и окно'
+        RbPlugin           = T 'Вместе с DeepSeek Harness'
+        RbStartup          = T 'При входе в Windows'
+        RbManual           = T 'Только вручную, по ярлыку'
+        HintPlugin         = $hintPlugin
+        HintStartup        = $hintStartup
+        HintManual         = $hintManual
+        CbTopMost          = T 'Поверх всех окон'
+        BtnResetPosition   = T 'Вернуть виджет в угол'
+        GroupLook          = T 'Оформление'
+        LblTheme           = T 'Тема'
+        ThemeItems         = @((T 'Как в системе'), (T 'Светлая'), (T 'Тёмная'))
+        CbAccent           = T 'Цвет индикатора и названия как в Windows'
+        LblOpacity         = T 'Прозрачность виджета'
+        OpacityFormat      = '{0} %'
+        GroupLanguage      = T 'Язык'
+        LangItems          = @((T 'Авто'), (T 'English'), (T 'Русский'), (T '简体中文'))
+        HintLanguage       = T 'Применится после перезапуска виджета.'
+        GroupNotifications = T 'Уведомления'
+        LblSound           = T 'Звук завершения'
+        SoundItems         = @((T 'Встроенный «тук-тук»'), (T 'Системный сигнал Windows'), (T 'Без звука'))
+        HintSound          = T 'При ошибке звучит системный сигнал Windows.'
+        LblDone            = T 'Сколько секунд показывать «Готово» и ошибку'
+        UnitSeconds        = T 'сек'
+        GroupCard          = T 'Карточка'
+        LblSessions        = T 'Сколько сессий показывать одновременно'
+        GroupBalance       = T 'Баланс DeepSeek'
+        CbBalance          = T 'Показывать баланс DeepSeek'
+        LblSource          = T 'Откуда брать баланс'
+        SourceItems        = @((T 'Аккаунт DeepSeek (как в DSH)'), (T 'Свой ключ DeepSeek'), (T 'Выключен'))
+        LblKey             = T 'Ключ DeepSeek'
+        HintKey            = T 'Хранится локально в config.json'
+        LinkKey            = T 'Где взять ключ?'
+        KeyUrl             = 'https://platform.deepseek.com/api_keys'
+        EyeShow            = T 'Показать ключ'
+        EyeHide            = T 'Скрыть ключ'
+        BtnDefaults        = T 'Вернуть по умолчанию'
+        BtnCancel          = T 'Отмена'
+        BtnSave            = T 'Сохранить'
+        ErrorRange         = T 'Введите целое число от {0} до {1}.'
+        ErrorSave          = T 'Не удалось сохранить настройки. Проверьте доступ к файлу config.json.'
+        ErrorOpenLink      = T 'Не удалось открыть ссылку.'
+    }
+}
 
-    New-Section 'ОКНО' $left 240
-    $cbTop = New-Check 'Поверх всех окон' $left 264 $script:config.topMost
-    $btnReset = New-Button 'Вернуть виджет в угол' $left 294 210 28 $btnBg $fg $line
-    $btnReset.Add_Click({
+function Get-AboutDialogStrings {
+    return @{
+        Title           = T 'О DSH Widget'
+        VersionText     = (T 'Версия ') + $script:appVersion
+        Tagline         = T 'Виджет состояния DeepSeek Harness для Windows.'
+        Desc1           = T 'Показывает, чем занят агент, чего он ждёт от вас и что уже готово.'
+        Desc2           = T 'Неофициальный проект. DSH не изменяется: виджет только читает локальные журналы сессий.'
+        AuthorText      = (T 'Автор: ') + (T $script:author)
+        License         = T 'Лицензия MIT'
+        RepoLabel       = 'GitHub'
+        RepoUrl         = [string]$script:repoUrl
+        RepoPlaceholder = T 'Ссылка появится после публикации репозитория.'
+        FolderLabel     = T 'Открыть папку виджета'
+        ErrorOpenLink   = T 'Не удалось открыть ссылку.'
+        ErrorOpenFolder = T 'Не удалось открыть папку виджета.'
+    }
+}
+
+function Show-SettingsWindow {
+    param([int]$AutoCloseMs = 0, [string]$ShotPath = '', [switch]$SaveOnClose)
+
+    $pluginInstalled = Test-BridgePluginInstalled
+    $model = ConvertTo-SettingsDialogModel -Config $script:config -PluginInstalled $pluginInstalled
+    $strings = Get-SettingsDialogStrings -PluginInstalled $pluginInstalled
+
+    $script:dialogSaveCtx = @{
+        PluginInstalled = $pluginInstalled
+        OldLanguage     = [string]$script:config.language
+        Result          = $null
+    }
+
+    # «Вернуть виджет в угол» — прежнее немедленное действие (не закрывает диалог).
+    $onResetPosition = {
         $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
         $form.Left = $wa.Right - $form.Width - 18
         $form.Top = $wa.Bottom - $form.Height - 18
         $script:config.x = $form.Left
         $script:config.y = $form.Top
         Save-Config
-    })
-
-    New-Section 'ОФОРМЛЕНИЕ' $left 356
-    [void](New-Label 'Тема' $left 380 100)
-    $themeIndex = switch ([string]$script:config.theme) { 'light' { 1 } 'dark' { 2 } default { 0 } }
-    $ddTheme = New-Dropdown $left 398 190 @('Как в системе', 'Светлая', 'Тёмная') $themeIndex
-    $cbAccent = New-Check 'Цвет индикатора и названия как в Windows' $left 434 $script:config.accentBar
-
-    [void](New-Label 'Прозрачность виджета' $left 462 160)
-    $opacityValue = [int]$script:config.opacity
-    if ($opacityValue -lt 50) { $opacityValue = 50 }
-    if ($opacityValue -gt 100) { $opacityValue = 100 }
-    $lblOpacity = New-Hint (([string]$opacityValue) + '%') 140 462 60 18
-    $lblOpacity.ForeColor = $fg
-
-    $slider = New-Object System.Windows.Forms.Panel
-    $slider.Left = $left; $slider.Top = 482; $slider.Width = 210; $slider.Height = 20
-    $slider.BackColor = $bg
-    $slider.Tag = $opacityValue
-    $slider.Add_Paint({
-        $s = $args[0]
-        $e = $args[1]
-        $g = $e.Graphics
-        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $pad = 7; $trackY = 10; $span = $s.Width - $pad * 2
-        $v = [int]$s.Tag
-        $pos = $pad + [int]($span * (($v - 50) / 50.0))
-        $trackPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 58, 61, 70), 3)
-        $g.DrawLine($trackPen, $pad, $trackY, ($pad + $span), $trackY)
-        $trackPen.Dispose()
-        $accentBrush = New-Object System.Drawing.SolidBrush($script:accentByState['working'])
-        $g.FillRectangle($accentBrush, $pad, ($trackY - 1), [int]($pos - $pad), 2)
-        $accentBrush.Dispose()
-        $knob = New-Object System.Drawing.SolidBrush($script:clrText)
-        $g.FillEllipse($knob, ($pos - 6), ($trackY - 6), 12, 12)
-        $knob.Dispose()
-    })
-    $script:opacityLabel = $lblOpacity
-    $script:opacitySlider = $slider
-    $slider.Add_MouseDown({
-        $s = $args[0]
-        $s.Capture = $true
-        $pad = 7; $span = $s.Width - $pad * 2
-        $x = [System.Windows.Forms.Cursor]::Position.X - $s.PointToScreen([System.Drawing.Point]::Empty).X
-        $v = 50 + [int]([math]::Round(([math]::Max(0, [math]::Min($span, ($x - $pad))) / $span) * 50))
-        $s.Tag = $v
-        $script:opacityLabel.Text = ([string]$v) + '%'
-        $s.Invalidate()
-    })
-    $slider.Add_MouseMove({
-        $s = $args[0]
-        if (-not $s.Capture) { return }
-        $pad = 7; $span = $s.Width - $pad * 2
-        $x = [System.Windows.Forms.Cursor]::Position.X - $s.PointToScreen([System.Drawing.Point]::Empty).X
-        $v = 50 + [int]([math]::Round(([math]::Max(0, [math]::Min($span, ($x - $pad))) / $span) * 50))
-        $s.Tag = $v
-        $script:opacityLabel.Text = ([string]$v) + '%'
-        $s.Invalidate()
-    })
-    $slider.Add_MouseUp({ $args[0].Capture = $false })
-    $dlg.Controls.Add($slider)
-
-    New-Section 'Язык' $left 520
-    $langValues = @('auto', 'en', 'ru', 'zh-CN')
-    $langIndex = [array]::IndexOf($langValues, [string]$script:config.language)
-    if ($langIndex -lt 0) { $langIndex = 0 }
-    $ddLang = New-Dropdown $left 544 220 @('Авто', 'English', 'Русский', '简体中文') $langIndex
-    [void](New-Hint 'Применится после перезапуска виджета.' $left 578 300 16)
-
-    # ---------------- правая колонка
-    New-Section 'УВЕДОМЛЕНИЯ' $right 72
-    [void](New-Label 'Звук завершения' $right 96 200)
-    $soundIndex = switch ([string]$script:config.soundMode) {
-        'system' { 1 }
-        'off' { 2 }
-        default { if ([bool]$script:config.sound) { 0 } else { 2 } }
     }
-    $ddSound = New-Dropdown $right 116 300 @('Встроенный «тук-тук»', 'Системный сигнал Windows', 'Без звука') $soundIndex
-    [void](New-Hint 'При ошибке звучит системный сигнал Windows.' $right 152 300 16)
 
-    [void](New-Label 'Сколько секунд показывать «Готово» и ошибку' $right 200 300)
-    $numDone = New-Number $right 218 $script:config.doneVisibleSec 30 3600 80
-
-    New-Section 'ВИДЖЕТ' $right 266
-    [void](New-Label 'Сколько сессий показывать одновременно' $right 290 300)
-    $numSessions = New-Number $right 308 $script:config.maxSessions 1 3 70
-
-    New-Section 'БАЛАНС DEEPSEEK' $right 362
-    $cbBalance = New-Check 'Показывать баланс DeepSeek' $right 386 $script:config.balance
-
-    [void](New-Label 'Откуда брать баланс' $right 412 200)
-    $sourceIndex = switch ([string]$script:config.balanceSource) { 'apikey' { 1 } 'off' { 2 } default { 0 } }
-    $ddSource = New-Dropdown $right 430 300 @('Аккаунт DeepSeek (как в DSH)', 'Свой ключ DeepSeek', 'Выключен') $sourceIndex
-    $ddSource.OnChange = { Update-SettingsKeyVisibility }
-
-    $lblKey = New-Label 'Ключ DeepSeek' $right 464 200
-    $tbKey = New-TextBox $right 482 220 $script:config.balanceApiKey
-    $tbKey.UseSystemPasswordChar = $true
-    $lblKeyHint = New-Hint 'Хранится локально в config.json' $right 512 190 16
-    $lnkKey = New-LinkLabel 'Где взять ключ?' ($right + 196) 512 104
-    $lnkKey.Add_LinkClicked({
-        try { Start-Process 'https://platform.deepseek.com/api_keys' } catch { }
-    })
-    $script:settingsKeyUi = @{ Source = $ddSource; Label = $lblKey; Box = $tbKey; Hint = $lblKeyHint; Link = $lnkKey }
-    Update-SettingsKeyVisibility
-
-    # ---------------- подвал
-    $accentSave = [System.Drawing.Color]::FromArgb(255, 58, 108, 210)
-    $accentSaveBorder = [System.Drawing.Color]::FromArgb(255, 76, 141, 255)
-    $btnSave = New-Button 'Сохранить' ($W - 164) ($H - 48) 140 32 $accentSave ([System.Drawing.Color]::White) $accentSaveBorder
-    $btnSave.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(255, 70, 124, 228)
-    $btnCancel = New-Button 'Отмена' ($W - 290) ($H - 48) 118 32 $btnBg $fg $line
-    $btnDefaults = New-Button 'Вернуть по умолчанию' $left ($H - 48) 210 32 $btnBg $fg $line
-
-    $dlg.AcceptButton = $btnSave
-    $dlg.CancelButton = $btnCancel
-    $btnCancel.Add_Click({ $dlg.Close() })
-
-    $btnDefaults.Add_Click({
-        $cbTop.Checked = $true
-        if ($pluginInstalled) { $rbPlugin.Checked = $true } else { $rbManual.Checked = $true }
-        Set-Dropdown $ddSound 0
-        Set-Dropdown $ddTheme 0
-        Set-Dropdown $ddSource 0
-        Set-Dropdown $ddLang 0
-        $tbKey.Text = ''
-        Update-SettingsKeyVisibility
-        $script:opacitySlider.Tag = 100
-        $script:opacityLabel.Text = '100%'
-        $script:opacitySlider.Invalidate()
-        $numDone.Value = 180
-        $numSessions.Value = 3
-        $cbAccent.Checked = $true
-        $cbBalance.Checked = $true
-    })
-
-    $btnSave.Add_Click({
-        $oldLanguage = [string]$script:config.language
-        $mode = 'manual'
-        if ($rbPlugin.Checked) { $mode = 'plugin' }
-        elseif ($rbStartup.Checked) { $mode = 'startup' }
-
-        if ($mode -eq 'plugin' -and -not $pluginInstalled) {
-            [void][System.Windows.Forms.MessageBox]::Show(
-                (T 'Плагин bridge не установлен в профиль DSH. Виджет будет запускаться вручную — переустановите виджет, чтобы включить режим «вместе с DSH».'),
-                (T 'Режим запуска'), 'OK', 'Information')
-            $mode = 'manual'
+    # Запись конфига выполняет контроллер; при ошибке — откат в памяти и локализованная
+    # строка ошибки, окно остаётся открытым с введёнными значениями.
+    $onSave = {
+        param($values)
+        $ctx = $script:dialogSaveCtx
+        $before = @{}
+        foreach ($k in $script:defaults.Keys) { $before[$k] = $script:config[$k] }
+        try {
+            $conv = ConvertFrom-SettingsDialogResult -Values $values -PluginInstalled ([bool]$ctx.PluginInstalled)
+            foreach ($k in $conv.Config.Keys) { $script:config[$k] = $conv.Config[$k] }
+        } catch {
+            foreach ($k in $before.Keys) { $script:config[$k] = $before[$k] }
+            return (T 'Не удалось сохранить настройки. Проверьте доступ к файлу config.json.')
         }
-
-        $script:config.launchMode = $mode
-        $script:config.autostart = ($mode -eq 'startup')
-        Set-Autostart ($mode -eq 'startup')
-
-        if ($mode -ne 'plugin' -and $pluginInstalled) {
-            try {
-                $remover = Join-Path $scriptDir 'tools\remove-plugin.ps1'
-                if (Test-Path -LiteralPath $remover) {
-                    $quoted = '"' + $remover + '"'
-                    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $quoted, '-Quiet') -WindowStyle Hidden | Out-Null
-                }
-            } catch { }
+        if (-not (Save-ConfigChecked)) {
+            foreach ($k in $before.Keys) { $script:config[$k] = $before[$k] }
+            return (T 'Не удалось сохранить настройки. Проверьте доступ к файлу config.json.')
         }
+        $ctx.Result = $conv
+        return $null
+    }
 
-        $script:config.topMost = [bool]$cbTop.Checked
-        $script:config.theme = @('system', 'light', 'dark')[[int]$ddTheme.Index]
-        $soundIdx = [int]$ddSound.Index
-        $script:config.sound = ($soundIdx -ne 2)
-        $script:config.soundMode = @('builtin', 'system', 'off')[$soundIdx]
-        $script:customSoundBroken = $false
-        $script:config.doneVisibleSec = [int]$numDone.Value
-        $script:config.maxSessions = [int]$numSessions.Value
-        $script:config.opacity = [int]$slider.Tag
-        $script:config.accentBar = [bool]$cbAccent.Checked
-        $script:config.balance = [bool]$cbBalance.Checked
-        $script:config.balanceSource = @('account', 'apikey', 'off')[[int]$ddSource.Index]
-        $script:config.balanceApiKey = ([string]$tbKey.Text).Trim()
-        $script:config.language = $langValues[[int]$ddLang.Index]
-        $script:config.exitWhenDshClosedMin = $(if ($mode -eq 'plugin') { 5 } else { 0 })
+    $onOpenLink = {
+        param($url)
+        try { Start-Process -FilePath ([string]$url) } catch { return (T 'Не удалось открыть ссылку.') }
+        return $null
+    }
 
-        # Пользователь явно выбрал режим — отложенный finisher не должен его перезаписать.
-        Remove-Item -LiteralPath (Join-Path $scriptDir 'pending-plugin.json') -Force -ErrorAction SilentlyContinue
-        Save-Config
+    $result = Show-DshSettingsDialog -Model $model -Strings $strings -Language $script:language `
+        -IconPath (Join-Path $scriptDir 'assets\DSHWidget.ico') -OwnerHwnd ([IntPtr]$form.Handle) `
+        -OnResetPosition $onResetPosition -OnSave $onSave -OnOpenLink $onOpenLink `
+        -AutoCloseMs $AutoCloseMs -ShotPath $ShotPath -SaveOnClose:$SaveOnClose
 
-        if ([string]$script:config.language -ne $oldLanguage) {
-            $dlg.Close()
-            Restart-Widget
-            return
-        }
+    $script:lastDialogOpenMs = if ($result -and $result.Timing) { $result.Timing.OpenMs } else { $null }
+    try { if ($form.Visible) { $form.Activate() } } catch { }
+    if (-not $result -or -not $result.Accepted) { return }
+    $ctx = $script:dialogSaveCtx
+    $conv = $ctx.Result
+    if (-not $conv) { return }
 
-        $form.TopMost = [bool]$script:config.topMost
-        $form.Opacity = [double]([math]::Max(50, [math]::Min(100, [int]$script:config.opacity))) / 100.0
-        Set-ThemePalette (Get-EffectiveTheme)
-        $form.BackColor = $script:clrBg
-        if ($script:cardVisible -and -not $form.Visible) { $form.Show() }
+    # ---- прежние побочные эффекты успешного Save (порядок как раньше)
+    $mode = [string]$script:config.launchMode
+    Set-Autostart ($mode -eq 'startup')
 
-        try { Invoke-EngineJson '/balance/refresh' | Out-Null } catch { }
-
-        Update-Snapshot
-        $form.Invalidate()
-        $dlg.Close()
-    })
-
-    if ($AutoCloseMs -gt 0) {
-        $shotTimer = New-Object System.Windows.Forms.Timer
-        $shotTimer.Interval = $AutoCloseMs
-        $shotTimer.Add_Tick({
-            $shotTimer.Stop()
-            if ($ShotPath) {
-                try {
-                    $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
-                    $g = [System.Drawing.Graphics]::FromImage($bmp)
-                    $g.CopyFromScreen($dlg.Left, $dlg.Top, 0, 0, (New-Object System.Drawing.Size($dlg.Width, $dlg.Height)))
-                    $g.Dispose()
-                    $bmp.Save($ShotPath, [System.Drawing.Imaging.ImageFormat]::Png)
-                    $bmp.Dispose()
-                } catch { }
+    if ($conv.Effects.RemoveBridge) {
+        try {
+            $remover = Join-Path $scriptDir 'tools\remove-plugin.ps1'
+            if (Test-Path -LiteralPath $remover) {
+                $quoted = '"' + $remover + '"'
+                Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $quoted, '-Quiet') -WindowStyle Hidden | Out-Null
             }
-            if ($SaveOnClose) { $btnSave.PerformClick() } else { $dlg.Close() }
-        })
-        $shotTimer.Start()
+        } catch { }
     }
 
-    [void]$dlg.ShowDialog($form)
+    $script:customSoundBroken = $false
+    # Пользователь явно выбрал режим — отложенный finisher не должен его перезаписать.
+    Remove-Item -LiteralPath (Join-Path $scriptDir 'pending-plugin.json') -Force -ErrorAction SilentlyContinue
+
+    if ([string]$script:config.language -ne [string]$ctx.OldLanguage) {
+        Restart-Widget
+        return
+    }
+
+    $form.TopMost = [bool]$script:config.topMost
+    $form.Opacity = [double]([math]::Max(10, [math]::Min(100, [int]$script:config.opacity))) / 100.0
+    Set-ThemePalette (Get-EffectiveTheme)
+    $form.BackColor = $script:clrBg
+    if ($script:cardVisible -and -not $form.Visible) { $form.Show() }
+
+    try { Invoke-EngineJson '/balance/refresh' | Out-Null } catch { }
+
+    Update-Snapshot
+    $form.Invalidate()
 }
 
 # ------------------------------------------------------------------ о программе
 
 function Show-AboutWindow {
     param([int]$AutoCloseMs = 0, [string]$ShotPath = '')
-    $W = 420; $H = 260
-    $dlg = New-Object DshCardForm
-    $dlg.Width = $W; $dlg.Height = $H
-    $dlg.BackColor = $script:clrBg
-    $dlg.TopMost = $false
-    $dlg.ShowInTaskbar = $true
-    $dlg.Text = T 'О DSH Widget'
-    $dlg.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-    $dlg.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterParent
-    $dlg.KeyPreview = $true
-    $dlg.Add_KeyDown({
-        param($sender, $e)
-        if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $sender.Close() }
-    })
-    if ($script:appIcon) { $dlg.Icon = $script:appIcon }
-    $dlg.Add_HandleCreated({
+
+    $strings = Get-AboutDialogStrings
+
+    $onOpenRepo = {
         try {
-            if (-not [DshNative]::RoundCorners($dlg.Handle)) { [DshNative]::ApplyRoundRegion($dlg.Handle, $dlg.Width, $dlg.Height, 14) }
-        } catch { }
-    })
-    $dlg.Add_Paint({
-        param($sender, $e)
-        $g = $e.Graphics
-        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $g.Clear($script:clrBg)
-        $pen = New-Object System.Drawing.Pen($script:clrBorder, 1)
-        $path = New-RoundedPath 0.5 0.5 ($W - 1.5) ($H - 1.5) 14
-        $g.DrawPath($pen, $path)
-        $g.DrawLine($pen, 0, 58, $W, 58)
-        $path.Dispose(); $pen.Dispose()
-    })
-
-    $beginDrag = {
-        param($sender, $e)
-        if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
-            try { [DshNative]::BeginDrag($dlg.Handle) } catch { }
-        }
+            if ($script:repoUrl) { Start-Process -FilePath ([string]$script:repoUrl) }
+        } catch { return (T 'Не удалось открыть ссылку.') }
+        return $null
     }
-    $dlg.Add_MouseDown($beginDrag)
-
-    $iconBmp = $null
-    try {
-        $iconBmp = Get-IconFrameBitmap (Join-Path $scriptDir 'assets\DSHWidget.ico') 64
-        if (-not $iconBmp) { $iconBmp = Get-IconFrameBitmap (Join-Path $scriptDir 'assets\DSHWidget.ico') 48 }
-    } catch { }
-    if ($iconBmp) {
-        $pb = New-Object System.Windows.Forms.PictureBox
-        $pb.Left = 20; $pb.Top = 9; $pb.Width = 40; $pb.Height = 40
-        $pb.SizeMode = [System.Windows.Forms.PictureBoxSizeMode]::Zoom
-        $pb.Image = $iconBmp
-        $pb.BackColor = $script:clrBg
-        $dlg.Controls.Add($pb)
+    $onOpenFolder = {
+        try { Start-Process -FilePath $scriptDir } catch { return (T 'Не удалось открыть папку виджета.') }
+        return $null
     }
 
-    function New-AboutLabel($text, $x, $y, $w, $h, $font, $color) {
-        $text = T $text
-        $l = New-Object System.Windows.Forms.Label
-        $l.Text = $text
-        $l.Left = $x; $l.Top = $y; $l.Width = $w; $l.Height = $h
-        $l.BackColor = $script:clrBg; $l.ForeColor = $color; $l.Font = $font
-        $dlg.Controls.Add($l)
-        return $l
-    }
-
-    $titleFont = New-Object System.Drawing.Font($script:fontStatus.FontFamily, 16, [System.Drawing.FontStyle]::Bold)
-    [void](New-AboutLabel 'DSH Widget' 76 9 300 28 $titleFont $script:clrText)
-    [void](New-AboutLabel ((T 'Версия ') + $script:appVersion) 78 36 220 16 $script:fontLabel $script:clrMuted)
-
-    $btnClose = New-Object System.Windows.Forms.Label
-    $btnClose.Text = '✕'
-    $btnClose.Left = $W - 40; $btnClose.Top = 8; $btnClose.Width = 28; $btnClose.Height = 28
-    $btnClose.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
-    $btnClose.ForeColor = $script:clrDim; $btnClose.BackColor = $script:clrBg
-    $btnClose.Font = New-Object System.Drawing.Font($script:fontLabel.FontFamily, 11)
-    $btnClose.Cursor = [System.Windows.Forms.Cursors]::Hand
-    $btnClose.Add_MouseEnter({ $btnClose.ForeColor = $script:clrText; $btnClose.BackColor = $script:clrButton })
-    $btnClose.Add_MouseLeave({ $btnClose.ForeColor = $script:clrDim; $btnClose.BackColor = $script:clrBg })
-    $btnClose.Add_Click({ $dlg.Close() })
-    $dlg.Controls.Add($btnClose)
-
-    $bodyFont = New-Object System.Drawing.Font($script:fontDetail.FontFamily, 9.5)
-    [void](New-AboutLabel 'Виджет состояния DeepSeek Harness для Windows.' 24 72 372 18 $bodyFont $script:clrText)
-    [void](New-AboutLabel 'Показывает, чем занят агент, чего он ждёт от вас и что уже готово.' 24 94 372 18 $script:fontDetail $script:clrMuted)
-    [void](New-AboutLabel 'Неофициальный проект. DSH не изменяется: виджет только читает локальные журналы сессий.' 24 116 372 32 $script:fontDetail $script:clrMuted)
-
-    [void](New-AboutLabel ((T 'Автор: ') + (T $script:author)) 24 154 372 16 $script:fontLabel $script:clrMuted)
-    [void](New-AboutLabel 'GitHub' 24 176 64 16 $script:fontLabel $script:clrMuted)
-    $gitTop = 176
-    if ($script:repoUrl) {
-        $lnkGit = New-Object System.Windows.Forms.LinkLabel
-        $lnkGit.Text = $script:repoUrl
-        $lnkGit.Left = 86; $lnkGit.Top = $gitTop; $lnkGit.Width = 310; $lnkGit.Height = 16
-        $lnkGit.BackColor = $script:clrBg
-        $lnkGit.Font = $script:fontDetail
-        $lnkGit.LinkColor = $script:accentByState['working']
-        $lnkGit.ActiveLinkColor = $script:clrText
-        $lnkGit.VisitedLinkColor = $script:accentByState['working']
-        $lnkGit.LinkBehavior = [System.Windows.Forms.LinkBehavior]::HoverUnderline
-        $lnkGit.Add_LinkClicked({ try { Start-Process $script:repoUrl } catch { } })
-        $dlg.Controls.Add($lnkGit)
-    } else {
-        [void](New-AboutLabel 'Ссылка появится после публикации репозитория.' 86 $gitTop 310 16 $script:fontDetail $script:clrDim)
-    }
-
-    [void](New-AboutLabel 'Лицензия MIT' 24 198 200 16 $script:fontLabel $script:clrMuted)
-    $lnkFolder = New-Object System.Windows.Forms.LinkLabel
-    $lnkFolder.Text = T 'Открыть папку виджета'
-    $lnkFolder.Left = 24; $lnkFolder.Top = 220; $lnkFolder.Width = 220; $lnkFolder.Height = 16
-    $lnkFolder.BackColor = $script:clrBg
-    $lnkFolder.Font = $script:fontDetail
-    $lnkFolder.LinkColor = $script:accentByState['working']
-    $lnkFolder.ActiveLinkColor = $script:clrText
-    $lnkFolder.VisitedLinkColor = $script:accentByState['working']
-    $lnkFolder.LinkBehavior = [System.Windows.Forms.LinkBehavior]::HoverUnderline
-    $lnkFolder.Add_LinkClicked({ try { Start-Process -FilePath $scriptDir } catch { } })
-    $dlg.Controls.Add($lnkFolder)
-
-    # Отдельная кнопка «Закрыть» не нужна: крестик в шапке и Esc.
-
-    if ($AutoCloseMs -gt 0) {
-        $shotTimer = New-Object System.Windows.Forms.Timer
-        $shotTimer.Interval = $AutoCloseMs
-        $shotTimer.Add_Tick({
-            $shotTimer.Stop()
-            if ($ShotPath) {
-                try {
-                    $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
-                    $g = [System.Drawing.Graphics]::FromImage($bmp)
-                    $g.CopyFromScreen($dlg.Left, $dlg.Top, 0, 0, (New-Object System.Drawing.Size($dlg.Width, $dlg.Height)))
-                    $g.Dispose()
-                    $bmp.Save($ShotPath, [System.Drawing.Imaging.ImageFormat]::Png)
-                    $bmp.Dispose()
-                } catch { }
-            }
-            $dlg.Close()
-        })
-        $dlg.Add_Shown({ $shotTimer.Start() })
-    }
-
-    [void]$dlg.ShowDialog($form)
+    $aboutResult = Show-DshAboutDialog -Strings $strings -Language $script:language `
+        -IconPath (Join-Path $scriptDir 'assets\DSHWidget.ico') -OwnerHwnd ([IntPtr]$form.Handle) `
+        -OnOpenRepo $onOpenRepo -OnOpenFolder $onOpenFolder -AutoCloseMs $AutoCloseMs -ShotPath $ShotPath
+    $script:lastDialogOpenMs = if ($aboutResult -and $aboutResult.Timing) { $aboutResult.Timing.OpenMs } else { $null }
+    try { if ($form.Visible) { $form.Activate() } } catch { }
 }
 
 # ------------------------------------------------------------------ трей
 
-function Get-IconFrameBitmap([string]$path, [int]$size) {
-    # В .ico кадры сжаты PNG — Icon.ToBitmap() их не понимает, поэтому достаём кадр сами.
-    try {
-        if (-not (Test-Path -LiteralPath $path)) { return $null }
-        $bytes = [System.IO.File]::ReadAllBytes($path)
-        $count = [BitConverter]::ToUInt16($bytes, 4)
-        for ($i = 0; $i -lt $count; $i++) {
-            $o = 6 + $i * 16
-            $w = [int]$bytes[$o]
-            if ($w -eq 0) { $w = 256 }
-            if ($w -ne $size) { continue }
-            $len = [int][BitConverter]::ToUInt32($bytes, $o + 8)
-            $off = [int][BitConverter]::ToUInt32($bytes, $o + 12)
-            $ms = New-Object System.IO.MemoryStream($bytes, $off, $len)
-            try {
-                $img = [System.Drawing.Image]::FromStream($ms)
-                $bmp = New-Object System.Drawing.Bitmap($img.Width, $img.Height)
-                $g = [System.Drawing.Graphics]::FromImage($bmp)
-                $g.DrawImage($img, 0, 0, $img.Width, $img.Height)
-                $g.Dispose(); $img.Dispose()
-                return $bmp
-            } finally { $ms.Dispose() }
-        }
-    } catch { }
-    return $null
-}
 
 # Фирменная иконка трея: одна статичная, без точек состояния.
 $script:trayIcon = $null
@@ -2621,57 +2042,58 @@ $tray.Add_MouseClick({
     if ($script:cardVisible) { $script:emptySince = $null; $form.Show(); $form.BringToFront() } else { $form.Hide() }
     $miShow.Text = if ($script:cardVisible) { T 'Скрыть виджет' } else { T 'Показать виджет' }
 })
-$menu = New-Object System.Windows.Forms.ContextMenuStrip
-$menu.ShowImageMargin = $false
-$menu.Renderer = New-Object DshDarkMenuRenderer
-$menu.Font = $script:fontLabel
+# Настоящее системное меню Windows (Win32 popup-окно класса #32768) через штатную
+# WinForms-обёртку ContextMenu/MenuItem. Ни шрифт, ни цвета, ни рендерер не задаём:
+# метрики, фон, hover, рамка/тень, DPI и клавиатура принадлежат системному меню ОС.
+$menu = New-Object System.Windows.Forms.ContextMenu
 
-$miShow = New-Object System.Windows.Forms.ToolStripMenuItem((T 'Показать виджет'))
-$miShow.CheckOnClick = $false
+$miShow = New-Object System.Windows.Forms.MenuItem((T 'Показать виджет'))
 $miShow.Add_Click({
     $script:cardVisible = -not $script:cardVisible
     $script:manualShow = $script:cardVisible
     if ($script:cardVisible) { $script:emptySince = $null; $form.Show(); $form.BringToFront() } else { $form.Hide() }
 })
 
-$miOpen = New-Object System.Windows.Forms.ToolStripMenuItem((T 'Открыть DeepSeek Harness'))
+$miOpen = New-Object System.Windows.Forms.MenuItem((T 'Открыть DeepSeek Harness'))
 $miOpen.Add_Click({ Open-DshWindow })
 
-$miSettings = New-Object System.Windows.Forms.ToolStripMenuItem((T 'Настройки…'))
+$miSettings = New-Object System.Windows.Forms.MenuItem((T 'Настройки…'))
 $miSettings.Add_Click({ Show-SettingsWindow })
 
-$miAbout = New-Object System.Windows.Forms.ToolStripMenuItem((T 'О программе'))
+$miAbout = New-Object System.Windows.Forms.MenuItem((T 'О программе'))
 $miAbout.Add_Click({ Show-AboutWindow })
 
-$miBalance = New-Object System.Windows.Forms.ToolStripMenuItem((T 'Обновить баланс'))
+$miBalance = New-Object System.Windows.Forms.MenuItem((T 'Обновить баланс'))
 $miBalance.Add_Click({
     try { Invoke-EngineJson '/balance/refresh' | Out-Null } catch { }
     Update-Snapshot
 })
 
-$miExit = New-Object System.Windows.Forms.ToolStripMenuItem((T 'Выход'))
+$miExit = New-Object System.Windows.Forms.MenuItem((T 'Выход'))
 $miExit.Add_Click({ Exit-Widget })
 
-[void]$menu.Items.Add($miShow)
-[void]$menu.Items.Add($miOpen)
-[void]$menu.Items.Add($miSettings)
-[void]$menu.Items.Add($miAbout)
-[void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-[void]$menu.Items.Add($miBalance)
-[void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-[void]$menu.Items.Add($miExit)
+# Разделители — штатные MenuItem('-'), а не декоративные панели/подчёркивания.
+[void]$menu.MenuItems.Add($miShow)
+[void]$menu.MenuItems.Add($miOpen)
+[void]$menu.MenuItems.Add($miSettings)
+[void]$menu.MenuItems.Add($miAbout)
+[void]$menu.MenuItems.Add((New-Object System.Windows.Forms.MenuItem('-')))
+[void]$menu.MenuItems.Add($miBalance)
+[void]$menu.MenuItems.Add((New-Object System.Windows.Forms.MenuItem('-')))
+[void]$menu.MenuItems.Add($miExit)
 
-$menu.Add_Opening({
+# Динамическое состояние обновляем перед каждым показом меню — из трея и с карточки.
+$menu.Add_Popup({
     $miShow.Text = if ($script:cardVisible) { T 'Скрыть виджет' } else { T 'Показать виджет' }
     $miBalance.Enabled = [bool]$script:config.balance
 })
 
-$tray.ContextMenuStrip = $menu
+$tray.ContextMenu = $menu
 $tray.Add_MouseDoubleClick({ Open-DshWindow })
 
 # То же меню по правому клику на самой карточке — на случай, если иконка в трее
 # спрятана Windows в «скрытые».
-$form.ContextMenuStrip = $menu
+$form.ContextMenu = $menu
 
 function Set-Autostart([bool]$enable) {
     $startup = [Environment]::GetFolderPath('Startup')
@@ -2696,20 +2118,12 @@ function Set-Autostart([bool]$enable) {
 
 $script:missedPolls = 0
 
-# Все запросы к движку — через один helper: WebClient всегда освобождается.
+# Все запросы к движку — через один helper с коротким таймаутом (Invoke-LocalHttpText):
+# локальный движок отвечает за миллисекунды; если он занят/перезапускается, UI не должен
+# висеть на запросе — тик таймера просто опросит снова.
 function Invoke-EngineJson([string]$path, [string]$method = 'GET', [string]$body = $null) {
-    $wc = New-Object System.Net.WebClient
-    $wc.Proxy = $null
-    $wc.Encoding = [System.Text.Encoding]::UTF8
-    try {
-        if ($method -eq 'POST') {
-            $wc.Headers['Content-Type'] = 'application/json'
-            return ($wc.UploadString("http://127.0.0.1:$($script:port)$path", 'POST', $body) | ConvertFrom-Json)
-        }
-        return ($wc.DownloadString("http://127.0.0.1:$($script:port)$path") | ConvertFrom-Json)
-    } finally {
-        $wc.Dispose()
-    }
+    $raw = Invoke-LocalHttpText $path $method $body 1200
+    return ($raw | ConvertFrom-Json)
 }
 
 function Update-Snapshot {
@@ -2754,10 +2168,12 @@ function Update-Snapshot {
     try {
         $script:snap = Invoke-EngineJson '/status'
         $script:engineOk = $true
+        $script:startupPending = $false
         $script:lastSnapAt = Get-Date
         $script:missedPolls = 0
     } catch {
         $script:engineOk = $false
+        $script:startupPending = $false
         $script:missedPolls++
         if ($script:missedPolls -eq 3) {
             $script:snap = $null
@@ -2862,6 +2278,15 @@ $pollTimer.Add_Tick({
     try { Update-Snapshot } catch { Write-WidgetLog ('poll error: ' + $_.Exception.Message) }
 })
 
+# Первый опрос движка — после того, как карточка уже отрисована в стартовом состоянии.
+# 120 мс достаточно для первого WM_PAINT, но не заставляет пользователя ждать 450 мс.
+$firstPollTimer = New-Object System.Windows.Forms.Timer
+$firstPollTimer.Interval = 120
+$firstPollTimer.Add_Tick({
+    $firstPollTimer.Stop()
+    try { Update-Snapshot } catch { Write-WidgetLog ('first poll error: ' + $_.Exception.Message) }
+})
+
 $animTimer = New-Object System.Windows.Forms.Timer
 $animTimer.Interval = 50
 $animTimer.Add_Tick({
@@ -2885,7 +2310,11 @@ $form.Add_Shown({
         Write-WidgetLog ('tray error: ' + $_.Exception.Message)
     }
     if (-not $SelfTest) {
-        Update-Snapshot
+        # НЕ зовём Update-Snapshot синхронно здесь: форма уже показана, но ещё не отрисована,
+        # а сетевой запрос к холодному движку мог бы держать «призрачный контур» десятки
+        # секунд. Сначала возвращаем управление циклу сообщений (первый кадр рисуется сразу
+        # в стартовом состоянии), затем сеть — из таймеров: короткий первый опрос и обычный.
+        $firstPollTimer.Start()
         $pollTimer.Start()
     }
     $animTimer.Start()
@@ -2902,7 +2331,9 @@ if ($SelfTest) {
     }
     if ($ShowAbout) {
         $script:snap = New-DemoSnapshot 'working'
-        Show-AboutWindow -AutoCloseMs 900 -ShotPath (Join-Path $scriptDir 'selftest-about.png')
+        # -DemoTheme влияет только на карточку; системный WinForms-диалог не перекрашивается.
+        Show-AboutWindow -AutoCloseMs $AutoCloseMs -ShotPath (Join-Path $scriptDir 'selftest-about.png')
+        if ($null -ne $script:lastDialogOpenMs) { Write-Output ('dialog-open-ms: ' + $script:lastDialogOpenMs) }
         $form.Close()
         $tray.Visible = $false
         Write-Output ('about: ' + (Join-Path $scriptDir 'selftest-about.png'))
@@ -2912,7 +2343,8 @@ if ($SelfTest) {
         $script:snap = New-DemoSnapshot 'working'
         # Превью для документации снимаем с демо-значениями: личные пути не должны попасть в архив.
         $script:config.balanceApiKey = ''
-        Show-SettingsWindow -AutoCloseMs 900 -ShotPath (Join-Path $scriptDir 'selftest-settings.png') -SaveOnClose:$SettingsSave
+        Show-SettingsWindow -AutoCloseMs $AutoCloseMs -ShotPath (Join-Path $scriptDir 'selftest-settings.png') -SaveOnClose:$SettingsSave
+        if ($null -ne $script:lastDialogOpenMs) { Write-Output ('dialog-open-ms: ' + $script:lastDialogOpenMs) }
         $form.Close()
         $tray.Visible = $false
         Write-Output ('settings: ' + (Join-Path $scriptDir 'selftest-settings.png'))

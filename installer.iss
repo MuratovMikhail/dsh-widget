@@ -4,7 +4,7 @@
 
 #define AppName "DSH Widget"
 #ifndef AppVersion
-  #define AppVersion "1.0.11"
+  #define AppVersion "1.0.12"
 #endif
 #define AppPublisher "DSH Widget"
 #define AppId "{{B7E1C0D4-5A62-4F0B-9A3E-2D7C6B1F0A55}"
@@ -47,6 +47,7 @@ Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:Gro
 
 [Files]
 Source: "widget-ui.ps1"; DestDir: "{app}"; Flags: ignoreversion
+Source: "widget-dialogs.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "widget-engine.js"; DestDir: "{app}"; Flags: ignoreversion
 Source: "start-widget.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion

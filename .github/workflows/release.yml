@@ -29,6 +29,7 @@ jobs:
           node tools/test-ack.js
           node tools/test-content.js
           node tools/test-widgetdir.mjs
+          node tools/test-fast-start.js
 
       - name: Install Inno Setup
         shell: pwsh

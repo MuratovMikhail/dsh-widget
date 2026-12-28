@@ -1,6 +1,6 @@
 # Privacy policy
 
-DSH Widget (current version 1.0.11) is a local Windows desktop widget for DeepSeek Harness (DSH). It does not collect telemetry, analytics or crash reports, and does not sell or share user data.
+DSH Widget (current version 1.0.12) is a local Windows desktop widget for DeepSeek Harness (DSH). It does not collect telemetry, analytics or crash reports, and does not sell or share user data.
 
 ## Local data
 
@@ -20,7 +20,7 @@ The only network requests are the optional DeepSeek balance requests, made only 
 
 Only the balance is requested; session contents, prompts, logs and questions are not sent. The account token is never stored or logged by the widget; the request goes only to the grant's issuer when it is an `https` address under `*.deepseek.com`. A custom API key is stored locally in `config.json` in plain text.
 
-The local engine listens on `127.0.0.1` only and is not exposed to the network. In version 1.0.11 it has no authentication token, so other processes of the same Windows user can send requests to it; see [SECURITY.md](SECURITY.md). Disable the balance with `"balance": false`, `"balanceSource": "off"` or the "Off" source in Settings.
+The local engine listens on `127.0.0.1` only and is not exposed to the network. In version 1.0.12 it has no authentication token, so other processes of the same Windows user can send requests to it; see [SECURITY.md](SECURITY.md). Disable the balance with `"balance": false`, `"balanceSource": "off"` or the "Off" source in Settings.
 
 ## Uninstallation
 
