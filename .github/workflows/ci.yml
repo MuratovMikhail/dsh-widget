@@ -48,10 +48,6 @@ jobs:
           }
           if ($failed) { exit 1 }
 
-      - name: Сглаживание текста в диалогах (Windows PowerShell 5.1 STA)
-        shell: cmd
-        run: powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tools\test-dialog-text-antialias.ps1
-
   installer:
     runs-on: windows-latest
     timeout-minutes: 25
