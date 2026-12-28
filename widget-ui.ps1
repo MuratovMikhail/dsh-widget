@@ -154,6 +154,33 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName Microsoft.VisualBasic
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+# Политика текста WinForms. Совместимый GDI+ DrawString с TextRenderingHint.SystemDefault
+# на чистой Windows 11 даёт двухцветный растр в окнах настроек/«О программе»; поэтому
+# переводим стандартные контролы с текстом на GDI TextRenderer (UseCompatibleTextRendering=$false).
+# Карточка (DshCardForm.Paint) не затрагивается: она сама задаёт TextRenderingHint.ClearTypeGridFit.
+function Initialize-WidgetTextPolicy {
+    # Глобальное значение допустимо задать только после EnableVisualStyles и до создания
+    # первого IWin32Window; в PowerShell-хосте это работает (проверено). Если хост уже создал
+    # окно, вызов бросает InvalidOperationException — тогда политику применяют поштучно
+    # через Set-WidgetTextPolicy (вызывается для каждого текстового контрола диалогов).
+    try {
+        [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
+        return 'application'
+    } catch {
+        return 'per-control'
+    }
+}
+
+function Set-WidgetTextPolicy($control) {
+    # Явно закрепляем GDI-рендеринг (TextRenderer) у контрола, не полагаясь на default хоста.
+    if ($null -ne $control -and $control.PSObject.Properties['UseCompatibleTextRendering']) {
+        $control.UseCompatibleTextRendering = $false
+    }
+    return $control
+}
+
+$script:textRenderingPolicy = Initialize-WidgetTextPolicy
+
 if (-not ('DshCardForm' -as [type])) {
     Add-Type -ReferencedAssemblies 'System.Windows.Forms', 'System.Drawing' -TypeDefinition @'
 using System;
@@ -1829,7 +1856,7 @@ function Show-SettingsWindow {
     }
     $dlg.Add_MouseDown($beginDrag)
 
-    $title = New-Object System.Windows.Forms.Label
+    $title = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Label)
     $title.Text = T 'Настройки виджета'
     $title.Left = $left; $title.Top = 12; $title.Width = 420; $title.Height = 30
     $title.ForeColor = $fg; $title.BackColor = $bg
@@ -1837,7 +1864,7 @@ function Show-SettingsWindow {
     $title.Add_MouseDown($beginDrag)
     $dlg.Controls.Add($title)
 
-    $btnClose = New-Object System.Windows.Forms.Label
+    $btnClose = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Label)
     $btnClose.Text = '✕'
     $btnClose.Left = $W - 46; $btnClose.Top = 12; $btnClose.Width = 30; $btnClose.Height = 30
     $btnClose.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
@@ -1851,7 +1878,7 @@ function Show-SettingsWindow {
 
     function New-Section($text, $x, $y) {
         $text = T $text
-        $l = New-Object System.Windows.Forms.Label
+        $l = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Label)
         $l.Text = $text
         $l.Left = $x; $l.Top = $y; $l.Width = 300; $l.Height = 16
         $l.ForeColor = $dim; $l.BackColor = $bg
@@ -1861,7 +1888,7 @@ function Show-SettingsWindow {
 
     function New-Label($text, $x, $y, $w) {
         $text = T $text
-        $l = New-Object System.Windows.Forms.Label
+        $l = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Label)
         $l.Text = $text
         $l.Left = $x; $l.Top = $y; $l.Width = $w; $l.Height = 18
         $l.ForeColor = $fg; $l.BackColor = $bg
@@ -1872,7 +1899,7 @@ function Show-SettingsWindow {
 
     function New-Hint($text, $x, $y, $w, $h) {
         $text = T $text
-        $l = New-Object System.Windows.Forms.Label
+        $l = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Label)
         $l.Text = $text
         $l.Left = $x; $l.Top = $y; $l.Width = $w; $l.Height = $h
         $l.ForeColor = $script:clrMuted; $l.BackColor = $bg
@@ -1883,7 +1910,7 @@ function Show-SettingsWindow {
 
     function New-LinkLabel($text, $x, $y, $w) {
         $text = T $text
-        $l = New-Object System.Windows.Forms.LinkLabel
+        $l = Set-WidgetTextPolicy (New-Object System.Windows.Forms.LinkLabel)
         $l.Text = $text
         $l.Left = $x; $l.Top = $y; $l.Width = $w; $l.Height = 16
         $l.BackColor = $bg
@@ -1898,7 +1925,7 @@ function Show-SettingsWindow {
 
     function New-Check($text, $x, $y, $checked) {
         $text = T $text
-        $c = New-Object System.Windows.Forms.CheckBox
+        $c = Set-WidgetTextPolicy (New-Object System.Windows.Forms.CheckBox)
         $c.Text = $text
         $c.Left = $x; $c.Top = $y
         $c.AutoSize = $true
@@ -1913,7 +1940,7 @@ function Show-SettingsWindow {
 
     function New-Radio($text, $x, $y, $checked) {
         $text = T $text
-        $r = New-Object System.Windows.Forms.RadioButton
+        $r = Set-WidgetTextPolicy (New-Object System.Windows.Forms.RadioButton)
         $r.Text = $text
         $r.Left = $x; $r.Top = $y
         $r.AutoSize = $true
@@ -2037,7 +2064,7 @@ function Show-SettingsWindow {
 
     function New-Dropdown($x, $y, $w, $items, $selected) {
         $items = @($items | ForEach-Object { T ([string]$_) })
-        $box = New-Object System.Windows.Forms.Button
+        $box = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Button)
         $box.Left = $x; $box.Top = $y; $box.Width = $w; $box.Height = 28
         $box.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
         $box.TextAlign = [System.Drawing.ContentAlignment]::MiddleLeft
@@ -2110,7 +2137,7 @@ function Show-SettingsWindow {
 
     function New-Button($text, $x, $y, $w, $h, $back, $fore, $border) {
         $text = T $text
-        $b = New-Object System.Windows.Forms.Button
+        $b = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Button)
         $b.Text = $text
         $b.Left = $x; $b.Top = $y; $b.Width = $w; $b.Height = $h
         $b.FlatStyle = [System.Windows.Forms.FlatStyle]::Flat
@@ -2242,7 +2269,8 @@ function Show-SettingsWindow {
     $langIndex = [array]::IndexOf($langValues, [string]$script:config.language)
     if ($langIndex -lt 0) { $langIndex = 0 }
     $ddLang = New-Dropdown $left 544 220 @('Авто', 'English', 'Русский', '简体中文') $langIndex
-    [void](New-Hint 'Применится после перезапуска виджета.' $left 578 300 16)
+    # Подсказки 300x18: у Microsoft YaHei UI 8.5 pt GDI-строка требует 17 px, 16 px мало.
+    [void](New-Hint 'Применится после перезапуска виджета.' $left 578 300 18)
 
     # ---------------- правая колонка
     New-Section 'УВЕДОМЛЕНИЯ' $right 72
@@ -2253,7 +2281,7 @@ function Show-SettingsWindow {
         default { if ([bool]$script:config.sound) { 0 } else { 2 } }
     }
     $ddSound = New-Dropdown $right 116 300 @('Встроенный «тук-тук»', 'Системный сигнал Windows', 'Без звука') $soundIndex
-    [void](New-Hint 'При ошибке звучит системный сигнал Windows.' $right 152 300 16)
+    [void](New-Hint 'При ошибке звучит системный сигнал Windows.' $right 152 300 18)
 
     [void](New-Label 'Сколько секунд показывать «Готово» и ошибку' $right 200 300)
     $numDone = New-Number $right 218 $script:config.doneVisibleSec 30 3600 80
@@ -2273,7 +2301,7 @@ function Show-SettingsWindow {
     $lblKey = New-Label 'Ключ DeepSeek' $right 464 200
     $tbKey = New-TextBox $right 482 220 $script:config.balanceApiKey
     $tbKey.UseSystemPasswordChar = $true
-    $lblKeyHint = New-Hint 'Хранится локально в config.json' $right 512 190 16
+    $lblKeyHint = New-Hint 'Хранится локально в config.json' $right 512 190 18
     $lnkKey = New-LinkLabel 'Где взять ключ?' ($right + 196) 512 104
     $lnkKey.Add_LinkClicked({
         try { Start-Process 'https://platform.deepseek.com/api_keys' } catch { }
@@ -2404,7 +2432,12 @@ function Show-SettingsWindow {
 
 function Show-AboutWindow {
     param([int]$AutoCloseMs = 0, [string]$ShotPath = '')
-    $W = 420; $H = 260
+    # Высота 274: GDI-метрики TextRenderer шире GDI+, и русская вторая строка описания
+    # переносится на две строки. Обе многострочные строки получают высоту 32, нижний блок
+    # сдвинут на 14 px вниз, окно выросло на те же 14 px (нижний отступ прежний — 24 px).
+    # Заголовок 16 Bold требует по высоте 30 px (descender «g»), поэтому Height=30, а строка
+    # версии сдвинута с 36 на 40, чтобы её плашка не перекрывала нижние пиксели заголовка.
+    $W = 420; $H = 274
     $dlg = New-Object DshCardForm
     $dlg.Width = $W; $dlg.Height = $H
     $dlg.BackColor = $script:clrBg
@@ -2460,7 +2493,7 @@ function Show-AboutWindow {
 
     function New-AboutLabel($text, $x, $y, $w, $h, $font, $color) {
         $text = T $text
-        $l = New-Object System.Windows.Forms.Label
+        $l = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Label)
         $l.Text = $text
         $l.Left = $x; $l.Top = $y; $l.Width = $w; $l.Height = $h
         $l.BackColor = $script:clrBg; $l.ForeColor = $color; $l.Font = $font
@@ -2469,10 +2502,10 @@ function Show-AboutWindow {
     }
 
     $titleFont = New-Object System.Drawing.Font($script:fontStatus.FontFamily, 16, [System.Drawing.FontStyle]::Bold)
-    [void](New-AboutLabel 'DSH Widget' 76 9 300 28 $titleFont $script:clrText)
-    [void](New-AboutLabel ((T 'Версия ') + $script:appVersion) 78 36 220 16 $script:fontLabel $script:clrMuted)
+    [void](New-AboutLabel 'DSH Widget' 76 9 300 30 $titleFont $script:clrText)
+    [void](New-AboutLabel ((T 'Версия ') + $script:appVersion) 78 40 220 16 $script:fontLabel $script:clrMuted)
 
-    $btnClose = New-Object System.Windows.Forms.Label
+    $btnClose = Set-WidgetTextPolicy (New-Object System.Windows.Forms.Label)
     $btnClose.Text = '✕'
     $btnClose.Left = $W - 40; $btnClose.Top = 8; $btnClose.Width = 28; $btnClose.Height = 28
     $btnClose.TextAlign = [System.Drawing.ContentAlignment]::MiddleCenter
@@ -2485,17 +2518,17 @@ function Show-AboutWindow {
     $dlg.Controls.Add($btnClose)
 
     $bodyFont = New-Object System.Drawing.Font($script:fontDetail.FontFamily, 9.5)
-    [void](New-AboutLabel 'Виджет состояния DeepSeek Harness для Windows.' 24 72 372 18 $bodyFont $script:clrText)
-    [void](New-AboutLabel 'Показывает, чем занят агент, чего он ждёт от вас и что уже готово.' 24 94 372 18 $script:fontDetail $script:clrMuted)
-    [void](New-AboutLabel 'Неофициальный проект. DSH не изменяется: виджет только читает локальные журналы сессий.' 24 116 372 32 $script:fontDetail $script:clrMuted)
+    [void](New-AboutLabel 'Виджет состояния DeepSeek Harness для Windows.' 24 72 372 20 $bodyFont $script:clrText)
+    [void](New-AboutLabel 'Показывает, чем занят агент, чего он ждёт от вас и что уже готово.' 24 94 372 32 $script:fontDetail $script:clrMuted)
+    [void](New-AboutLabel 'Неофициальный проект. DSH не изменяется: виджет только читает локальные журналы сессий.' 24 130 372 32 $script:fontDetail $script:clrMuted)
 
-    [void](New-AboutLabel ((T 'Автор: ') + (T $script:author)) 24 154 372 16 $script:fontLabel $script:clrMuted)
-    [void](New-AboutLabel 'GitHub' 24 176 64 16 $script:fontLabel $script:clrMuted)
-    $gitTop = 176
+    [void](New-AboutLabel ((T 'Автор: ') + (T $script:author)) 24 168 372 16 $script:fontLabel $script:clrMuted)
+    [void](New-AboutLabel 'GitHub' 24 190 64 16 $script:fontLabel $script:clrMuted)
+    $gitTop = 190
     if ($script:repoUrl) {
-        $lnkGit = New-Object System.Windows.Forms.LinkLabel
+        $lnkGit = Set-WidgetTextPolicy (New-Object System.Windows.Forms.LinkLabel)
         $lnkGit.Text = $script:repoUrl
-        $lnkGit.Left = 86; $lnkGit.Top = $gitTop; $lnkGit.Width = 310; $lnkGit.Height = 16
+        $lnkGit.Left = 86; $lnkGit.Top = $gitTop; $lnkGit.Width = 310; $lnkGit.Height = 18
         $lnkGit.BackColor = $script:clrBg
         $lnkGit.Font = $script:fontDetail
         $lnkGit.LinkColor = $script:accentByState['working']
@@ -2505,13 +2538,13 @@ function Show-AboutWindow {
         $lnkGit.Add_LinkClicked({ try { Start-Process $script:repoUrl } catch { } })
         $dlg.Controls.Add($lnkGit)
     } else {
-        [void](New-AboutLabel 'Ссылка появится после публикации репозитория.' 86 $gitTop 310 16 $script:fontDetail $script:clrDim)
+        [void](New-AboutLabel 'Ссылка появится после публикации репозитория.' 86 $gitTop 310 18 $script:fontDetail $script:clrDim)
     }
 
-    [void](New-AboutLabel 'Лицензия MIT' 24 198 200 16 $script:fontLabel $script:clrMuted)
-    $lnkFolder = New-Object System.Windows.Forms.LinkLabel
+    [void](New-AboutLabel 'Лицензия MIT' 24 212 200 16 $script:fontLabel $script:clrMuted)
+    $lnkFolder = Set-WidgetTextPolicy (New-Object System.Windows.Forms.LinkLabel)
     $lnkFolder.Text = T 'Открыть папку виджета'
-    $lnkFolder.Left = 24; $lnkFolder.Top = 220; $lnkFolder.Width = 220; $lnkFolder.Height = 16
+    $lnkFolder.Left = 24; $lnkFolder.Top = 234; $lnkFolder.Width = 220; $lnkFolder.Height = 18
     $lnkFolder.BackColor = $script:clrBg
     $lnkFolder.Font = $script:fontDetail
     $lnkFolder.LinkColor = $script:accentByState['working']
