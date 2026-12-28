@@ -32,6 +32,7 @@ $files = @(
     'start-widget.vbs',
     'widget-engine.js',
     'widget-ui.ps1',
+    'widget-dialogs.ps1',
     'assets\DSHWidget.ico',
     'assets\DSHWidget-Tray.ico',
     'assets\notify.wav',

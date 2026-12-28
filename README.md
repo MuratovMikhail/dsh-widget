@@ -33,7 +33,7 @@ A floating desktop widget that shows **what DeepSeek Harness (DSH) is doing righ
 | Working | spinner in the Windows accent colour, turn time, tool detail |
 | Waiting for your answer | amber pulsing dot, the question text |
 | Waiting for approval | amber dot, the tool and the reason |
-| Subagents at work | purple spinner, the number of running subagents and a line per subagent (pulsing dot — working, green — finished) |
+| Subagents at work | spinner in the Windows accent colour, the number of running subagents and a line per subagent (pulsing dot — working, green — finished) |
 | Done | green dot with a soft halo, a preview of the answer (3 minutes by default) |
 | Error | red dot with a halo, "Stopped", preview/reason |
 | Idle / offline | gray dot, "No active tasks" or "Engine offline" |
@@ -50,7 +50,7 @@ More states (demo data, dark theme):
 
 ### Installer (recommended)
 
-`DSHWidget-Setup-1.0.11.exe` needs no administrator rights and installs per-user to `%LOCALAPPDATA%\Programs\DSH Widget`.
+`DSHWidget-Setup-1.0.12.exe` needs no administrator rights and installs per-user to `%LOCALAPPDATA%\Programs\DSH Widget`.
 
 1. Run it. The installer is not code-signed, so SmartScreen may say "Unknown publisher": check the SHA-256 against the release page (`SHA256SUMS.txt`), then choose "More info" → "Run anyway".
 2. Choose the installation folder, the launch mode (below) and, optionally, a desktop shortcut.
@@ -86,7 +86,7 @@ Building the installer and running the checks is described in [CONTRIBUTING.md](
 | Right-click the tray icon | "Show/Hide widget", "Open DeepSeek Harness", "Settings…", "About", "Refresh balance", "Exit" |
 | Double-click the tray icon | open DeepSeek Harness |
 
-The tray icon is the static "D": its colour and shape do not change, and hovering shows the current state in the tooltip. The card remains the primary place for the full status.
+The tray icon is the static "D": its colour and shape do not change, and hovering shows the current state in the tooltip. The tray and card menus are standard Windows system menus. The card remains the primary place for the full status.
 
 > **Can't see the tray icon?** Windows tucks new icons under the `^` arrow by the clock. Click `^` or enable the icon in "Settings → Personalization → Taskbar → Other system tray icons". The full menu is also available without the tray: right-click the widget itself.
 
@@ -117,7 +117,7 @@ widget-engine.js      (Node, no dependencies)
         │  http://127.0.0.1:45871/status   (localhost only, read-only)
         ▼
 widget-ui.ps1         (PowerShell 5.1 + WinForms)
-   widget · tray · sound · launching DSH
+   widget · tray · system dialogs · sound · launching DSH
 ```
 
 - **DSH is not modified.** The engine reads the session logs that DSH writes plus, for the optional balance, the account grant. The only thing added to DSH is the optional `dsh-widget-bridge` plugin, and it only starts the widget together with DSH.
@@ -160,21 +160,20 @@ The key is stored in `config.json` in plain text, like the other settings. If th
 
 ## Settings
 
-Gear in the top-right corner of the card, or tray → **"Settings…"**.
+Gear in the top-right corner of the card, or tray → **"Settings…"**. The window is a standard Windows dialog built from native WinForms controls, with the system frame, font and colours; it opens at 620×540 (604×501 client area).
 
 ![Settings window](docs/en/preview-settings.png)
 
-| Section | What is configured |
+| Group | What is configured |
 |---|---|
-| Launch | "With DeepSeek Harness" / "At Windows sign-in" / "Manually, from a shortcut"; one hint explains the selected mode. If the plugin is not installed, the "with DSH" mode is unavailable |
-| Window | always on top; reset the widget position |
-| Appearance | theme (system / light / dark), indicator and title in the Windows accent colour, opacity 50–100 % |
-| Notifications | completion sound (built-in "knock-knock" / Windows system sound / no sound), how many seconds to show Done and errors (30–3600 s) |
-| Widget | how many sessions to show at once (1–3, all equal) |
+| Startup and window | "With DeepSeek Harness" / "At Windows sign-in" / "Manually, from a shortcut" with a hint for the selected mode (the "with DSH" mode is unavailable when the plugin is not installed); always on top; reset the widget position |
+| Appearance | theme (system / light / dark), indicator and title in the Windows accent colour, opacity 10–100 % |
 | Language | Auto / English / Русский / 简体中文; applied after the widget restarts |
-| DeepSeek balance | whether to show it, where to take it from (DeepSeek account / own key / off), the key. The key field appears only for "Own DeepSeek key" |
+| Notifications | completion sound (built-in "knock-knock" / Windows system sound / no sound), how many seconds to show Done and errors (30–3600 s) |
+| Card | how many sessions to show at once (1–3, all equal) |
+| DeepSeek balance | whether to show it, where to take it from (DeepSeek account / own key / off), the key (masked, with a Show key / Hide key button). The key field appears only for "Own DeepSeek key" |
 
-Changes are applied with "Save" — no widget restart is needed (the language is the exception: it applies after a restart). If the balance source or key changes, the balance is requested again immediately. "Restore defaults" returns the defaults, and "Reset widget position" puts the card back in the bottom-right corner. The "same as system" theme follows a Windows theme switch on the fly:
+Changes are applied with "Save" — no widget restart is needed (the exception is the language: after saving a new language the widget restarts). "Reset widget position" in the Startup and window group takes effect immediately and does not close the window. If the balance source or key changes, the balance is requested again immediately. "Restore defaults" returns the defaults in the window. The "same as system" card theme follows a Windows theme switch on the fly:
 
 ![Light theme](docs/en/preview-light.png)
 
@@ -186,7 +185,7 @@ The interface is translated into English, Russian and Simplified Chinese; this u
 
 ## About
 
-Tray → **"About"**: the version, author, a short description, the MIT license, the GitHub repository link and an "Open widget folder" button (where `config.json` and `widget.log` also live). The same menu is available by right-clicking the widget. The window uses the current theme.
+Tray → **"About"**: a standard Windows dialog (416×257) with the application icon, the version, a short description, the author, the MIT license, the GitHub repository link and an "Open widget folder" link (where `config.json` and `widget.log` also live). The same menu is available by right-clicking the widget. Like Settings, it uses the native Windows frame, font and colours.
 
 ## config.json
 
@@ -199,7 +198,7 @@ Created automatically next to the scripts. It is not included in the portable ar
 | `soundMode` | `builtin` | `builtin` (built-in "knock-knock"), `system` (Windows), `off` (no sound) |
 | `theme` | `system` | appearance: `system` / `light` / `dark` |
 | `accentBar` | `true` | indicator and title colours as in Windows |
-| `opacity` | `100` | widget opacity, % (50–100) |
+| `opacity` | `100` | widget opacity, % (10–100) |
 | `topMost` | `true` | keep the widget above other windows |
 | `x`, `y` | — | widget position (saved when dragging) |
 | `launchMode` | `''` | `plugin` / `startup` / `manual` — the mode selected at install time |
@@ -257,6 +256,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\status.ps1
 Invoke-RestMethod http://127.0.0.1:45871/status | ConvertTo-Json -Depth 6
 ```
 
+- "Connecting…" / "Loading status…" — the neutral placeholder at normal startup, shown until the first engine response; "Engine offline" appears only after a real failure.
 - "Engine offline" — `node.exe` was not found (DSH is not installed), the port is taken by another process, or the engine could not be started.
 - The card is empty / "No active tasks" — there are no session logs in `%USERPROFILE%\.dsh\sessions` yet.
 - After editing a `.ps1`, Cyrillic turned into mojibake — the file was saved without a BOM. Re-save it: `powershell -File .\tools\fix-bom.ps1 -Path .\widget-ui.ps1`.

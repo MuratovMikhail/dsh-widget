@@ -2,6 +2,31 @@
 
 # Changelog
 
+## 1.0.12 — 2026-12-28
+
+### Changed
+
+- The Settings and About windows are now standard Windows dialogs built from native WinForms controls, with the system frame, font and colours and no custom dark drawing. Settings is compact (620×540; 604×501 client area) and About is 416×257. Settings has six groups — Startup and window, Appearance, Language (now its own framed group), Notifications, Card, and DeepSeek balance — with ordinary-case headings, standard numeric inputs and the system error indicator for validation.
+- Widget opacity can now be set from 10 % to 100 % (previously 50–100 %), both in Settings and in `config.json`.
+- The tray and card context menus are now real Windows system menus. The command set is unchanged, including the dynamic Show/Hide label and the balance item.
+- The working-subagents spinner now uses the Windows accent colour, like the working state and the title. With the accent option turned off, the palette colours remain.
+- On a normal start the card paints immediately with a neutral "Connecting… / Loading status…" placeholder until the first engine response; "Engine offline / Restarting…" appears only after a real failure. The new strings are localized in English, Russian and Chinese.
+
+### Fixed
+
+- Opening Settings or About no longer collapses the dialog to the card's 92 px height while the background status timer runs (a local form variable collided with the card; dialogs now use a separate one). Both windows open at their full size.
+- Duplicate application of journal events no longer inflates step counts and other counters.
+
+### Performance
+
+- Fast start: the engine no longer decompresses the whole remaining zstd log on every frame (quadratic work). Complete frame boundaries are read from the format, each complete frame is decompressed once, and an incomplete tail waits for more data. Appended, truncated and corrupt logs are handled; startup on large journals drops from minutes to seconds.
+- The UI no longer blocks its first paint on a network request: a one-shot 120 ms timer performs the first snapshot poll, regular 450 ms polling follows, and local HTTP requests have bounded timeouts (600/1200 ms).
+
+### Tests
+
+- Added `tools/test-fast-start.js`: single-pass zstd frame reading, incremental fast start, and no duplicate application of events.
+- Added `tools/test-dialog-ui.ps1`, a headless WinForms suite for the native Settings and About dialogs, system colours and fonts, the full-size regression, native menus, the startup placeholder and the package allow-lists. CI runs it in `engine-and-scripts`.
+
 ## 1.0.11 — 2026-11-17
 
 ### Added

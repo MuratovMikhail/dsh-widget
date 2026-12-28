@@ -20,6 +20,7 @@ if (-not (Test-Path -LiteralPath $issPath)) { throw "Нет installer.iss ряд
 
 $required = @(
     'widget-ui.ps1',
+    'widget-dialogs.ps1',
     'widget-engine.js',
     'start-widget.vbs',
     'assets\DSHWidget.ico',

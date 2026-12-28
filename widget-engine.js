@@ -23,7 +23,7 @@ const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
 const DONE_VISIBLE_MS = 3 * 60 * 1000      // сколько держим «готово» на карточке
 const STALE_MS = 30 * 60 * 1000            // ход без событий дольше — считаем брошенным
 const TICK_MS = 1000
-let VERSION = '1.0.11'
+let VERSION = '1.0.12'
 try {
   const v = fs.readFileSync(path.join(__dirname, 'VERSION'), 'utf8').trim()
   if (v) VERSION = v
@@ -613,9 +613,72 @@ function flushRemainder(rec) {
 }
 
 /**
+ * Граница полного zstd-фрейма по формату (RFC 8878), без распаковки:
+ * magic (4) + Frame_Header_Descriptor + [Window_Descriptor] + [Dictionary_ID]
+ * + [Frame_Content_Size] + блоки (3-байтный Block_Header + содержимое) до Last_Block
+ * + [Content_Checksum]. Возвращает:
+ *   { status: 'complete', end } — фрейм целиком в buf, end — первый байт после него;
+ *   { status: 'incomplete' }    — данных пока не хватает (недописанный хвост);
+ *   { status: 'invalid' }       — структурно битый/неподдерживаемый фрейм.
+ */
+function scanZstdFrame(buf, pos) {
+  const n = buf.length
+  if (pos + 4 > n) return { status: 'incomplete' }
+  if (buf.readUInt32LE(pos) !== 0xFD2FB528) return { status: 'invalid' }
+  let p = pos + 4
+  if (p >= n) return { status: 'incomplete' }
+  const fhd = buf[p++]
+  const fcsFlag = fhd >> 6
+  const singleSegment = (fhd & 0x20) !== 0
+  if ((fhd & 0x08) !== 0) return { status: 'invalid' } // Reserved bit
+  const checksum = (fhd & 0x04) !== 0
+  const dictFlag = fhd & 0x03
+  if (!singleSegment) {
+    if (p >= n) return { status: 'incomplete' }
+    p += 1 // Window_Descriptor
+  }
+  const dictSize = [0, 1, 2, 4][dictFlag]
+  if (p + dictSize > n) return { status: 'incomplete' }
+  p += dictSize
+  let fcsSize = [0, 2, 4, 8][fcsFlag]
+  if (fcsFlag === 0 && singleSegment) fcsSize = 1
+  if (p + fcsSize > n) return { status: 'incomplete' }
+  p += fcsSize
+  for (;;) {
+    if (p + 3 > n) return { status: 'incomplete' }
+    const bh = buf[p] | (buf[p + 1] << 8) | (buf[p + 2] << 16)
+    p += 3
+    const last = (bh & 1) !== 0
+    const type = (bh >> 1) & 3
+    const size = bh >>> 3
+    if (type === 3) return { status: 'invalid' } // Reserved_Block_Type
+    if (size > 131072) return { status: 'invalid' } // Block_Maximum_Size <= 128 KiB
+    if (type === 1) {
+      if (p + 1 > n) return { status: 'incomplete' } // RLE: Block_Size — размер после распаковки, байт данных один
+      p += 1
+    } else {
+      if (p + size > n) return { status: 'incomplete' }
+      p += size // Raw / Compressed: Block_Size байт данных
+    }
+    if (last) break
+  }
+  if (checksum) {
+    if (p + 4 > n) return { status: 'incomplete' }
+    p += 4
+  }
+  return { status: 'complete', end: p }
+}
+
+/**
  * Дописывает в состояние только то, что появилось в файле с прошлого раза:
  * читает с сохранённого offset, а не весь журнал (он бывает по 8–10 МБ).
- * Возвращает true, если прочитались новые данные.
+ *
+ * Важно: границы zstd-фреймов определяются по заголовкам (scanZstdFrame) без
+ * распаковки, после чего пачка подряд идущих полных фреймов распаковывается
+ * ОДНИМ zstdDecompressSync ровно по своему диапазону байт. Раньше на каждый
+ * найденный magic распаковывался весь хвост файла до конца — на сотнях фреймов
+ * это давало квадратичное время холодного старта.
+ * Возвращает true, если применились новые данные.
  */
 function refreshFile(entry) {
   const file = entry.path
@@ -630,7 +693,11 @@ function refreshFile(entry) {
   if (rec.size === st.size && rec.mtimeMs === st.mtimeMs) return false
 
   // Журнал переписали целиком (компакция/новая версия формата) — начинаем заново.
-  if (st.size < rec.offset) {
+  // Сравниваем и с максимальным уже наблюдённым размером rec.size: если в файле оставался
+  // недописанный хвост (offset < size) и файл сжали в размер между offset и старым size,
+  // то st.size < offset ложно, но это всё равно переписывание — старые данные невалидны.
+  // Обычный append (st.size >= rec.size >= rec.offset) сюда не попадает.
+  if (st.size < rec.size || st.size < rec.offset) {
     rec.state = blankState(file)
     rec.offset = 0
     rec.remainder = ''
@@ -656,20 +723,71 @@ function refreshFile(entry) {
     let pos = 0
     while (pos < buf.length) {
       const idx = buf.indexOf(ZSTD_MAGIC, pos)
-      if (idx === -1) break
-      let text
-      try {
-        text = zlib.zstdDecompressSync(buf.subarray(idx)).toString('utf8')
-      } catch {
-        // Хвостовой фрейм мог быть недописан. Пропускаем мусор до его начала
-        // и оставляем offset на этом фрейме — дочитаем после следующего append.
-        if (idx > pos) pos = idx
+      if (idx === -1) {
+        // В хвосте нет magic. Мусор пропускаем, но оставляем 1..3 байта, если это
+        // начало magic: следующий append может дописать его целиком.
+        let keep = 0
+        for (let k = Math.min(3, buf.length - pos); k > 0; k--) {
+          if (buf.subarray(buf.length - k).equals(ZSTD_MAGIC.subarray(0, k))) { keep = k; break }
+        }
+        pos = buf.length - keep
         break
       }
-      applyText(rec, text)
-      progressed = true
-      const next = buf.indexOf(ZSTD_MAGIC, idx + 4)
-      pos = next === -1 ? buf.length : next
+      // Мусор перед фреймом отбрасываем (offset сдвинется до его начала).
+      pos = idx
+      const first = scanZstdFrame(buf, idx)
+      if (first.status === 'invalid') {
+        // Битый/неподдерживаемый фрейм: пропускаем его magic и ищем следующий.
+        pos = idx + 4
+        continue
+      }
+      if (first.status === 'incomplete') {
+        // Либо недописанный хвост (ждём следующий append), либо оборванный/битый
+        // фрейм, за которым уже лежат целые. Ищем следующий magic с полным фреймом,
+        // который успешно распаковывается; если нашли — текущий фрагмент отбрасываем,
+        // чтобы он не блокировал следующие данные навсегда.
+        let recovered = -1
+        let search = idx + 4
+        while (search < buf.length) {
+          const next = buf.indexOf(ZSTD_MAGIC, search)
+          if (next === -1) break
+          const ns = scanZstdFrame(buf, next)
+          if (ns.status === 'complete') {
+            try { zlib.zstdDecompressSync(buf.subarray(next, ns.end)); recovered = next; break } catch { /* не он */ }
+          }
+          search = next + 4
+        }
+        if (recovered < 0) break
+        pos = recovered
+        continue
+      }
+
+      // Фрейм целый. Собираем подряд идущие целые фреймы и распаковываем их одним
+      // вызовом: каждый байт каждого полного фрейма распаковывается один раз.
+      let end = first.end
+      while (end + 4 <= buf.length && buf.readUInt32LE(end) === 0xFD2FB528) {
+        const s = scanZstdFrame(buf, end)
+        if (s.status !== 'complete') break
+        end = s.end
+      }
+      let text = null
+      try {
+        text = zlib.zstdDecompressSync(buf.subarray(idx, end)).toString('utf8')
+      } catch {
+        // Структурно целые, но не распаковываются (порча): пробуем по одному
+        // и пропускаем только битые, чтобы не терять остальные.
+        const parts = []
+        let p = idx
+        while (p < end) {
+          const s = scanZstdFrame(buf, p)
+          if (s.status !== 'complete') break
+          try { parts.push(zlib.zstdDecompressSync(buf.subarray(p, s.end)).toString('utf8')) } catch { /* битый фрейм пропускаем */ }
+          p = s.end
+        }
+        text = parts.join('')
+      }
+      if (text) { applyText(rec, text); progressed = true }
+      pos = end
     }
     rec.offset += pos
   }

@@ -27,6 +27,7 @@ jobs:
           node tools/test-ack.js
           node tools/test-content.js
           node tools/test-widgetdir.mjs
+          node tools/test-fast-start.js
 
       - name: Проверить кодировку и синтаксис PowerShell
         shell: pwsh
@@ -48,9 +49,11 @@ jobs:
           }
           if ($failed) { exit 1 }
 
-      - name: Сглаживание текста в диалогах (Windows PowerShell 5.1 STA)
-        shell: cmd
-        run: powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tools\test-dialog-text-antialias.ps1
+      - name: Тесты системных диалогов (WinForms, headless)
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tools\test-dialog-ui.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   installer:
     runs-on: windows-latest
