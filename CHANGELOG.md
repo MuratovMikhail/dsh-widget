@@ -1,4 +1,4 @@
-**English** · [Русский](CHANGELOG.ru.md)
+**English**
 
 # Changelog
 

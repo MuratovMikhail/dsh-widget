@@ -105,9 +105,9 @@
       <nav aria-label="Links">
         <a href="#features">Features</a>
         <a href="#install">Install</a>
-        <a href="https://github.com/MuratovMikhail/dsh-widget">GitHub</a>
+        <a href="https://github.com/MuratovMikhail/dsh-widget/blob/main/README.md">English</a>
         <a href="https://github.com/MuratovMikhail/dsh-widget/blob/main/README.ru.md">Русский</a>
-        <a href="https://github.com/MuratovMikhail/dsh-widget/blob/main/README.zh-CN.md">中文</a>
+        <a href="https://github.com/MuratovMikhail/dsh-widget">GitHub</a>
       </nav>
     </header>
 
@@ -140,8 +140,8 @@
         <div class="grid">
           <div class="item"><h3>Live agent status</h3><p>Thinking, running a command, reading a file, searching the web — with the exact tool detail.</p></div>
           <div class="item"><h3>Approvals and questions</h3><p>See when the agent is waiting for plan approval or an answer, and what it is waiting for.</p></div>
-          <div class="item"><h3>Subagents</h3><p>When the parent turn is done but child sessions are still running, the widget says so.</p></div>
-          <div class="item"><h3>Done and error states</h3><p>A quiet completion sound, a preview of the answer, and a persistent error until you acknowledge it.</p></div>
+          <div class="item"><h3>Subagents</h3><p>The card lists the current turn's subagents under the session: up to three lines, a pulsing dot for each working subagent and a green dot for each finished one, with working and finished counted separately.</p></div>
+          <div class="item"><h3>Done and error states</h3><p>A quiet completion sound, a preview of the answer, and an error that stays until you acknowledge it or its display time expires.</p></div>
           <div class="item"><h3>Portable DSH friendly</h3><p>Discovers DSH via registry, running process, DSH_HOME, default profile and uninstall entry.</p></div>
           <div class="item"><h3>No telemetry</h3><p>Local journals and an optional balance request only. No account password, no prompt upload.</p></div>
         </div>
@@ -149,13 +149,13 @@
 
       <section id="install">
         <h2>Install in a minute</h2>
-        <p class="section-lead">Windows 10 (21H2+) or Windows 11, x64. The installer is per-user and does not need administrator rights.</p>
+        <p class="section-lead">Windows 10 (1809 or newer) or Windows 11, x64. The installer is per-user and does not need administrator rights.</p>
         <div class="steps">
           <div class="step"><h3>Download</h3><p>Get <code>DSHWidget-Setup-1.0.11.exe</code> from the latest release.</p></div>
           <div class="step"><h3>Run</h3><p>If SmartScreen says “Unknown publisher”, choose “More info” → “Run anyway”. The installer is unsigned.</p></div>
           <div class="step"><h3>Open DSH</h3><p>Choose “With DeepSeek Harness” and the widget appears when DSH starts.</p></div>
         </div>
-        <p class="note">Portable DSH is supported. If no DSH profile is found, the widget installs in manual mode and keeps working.</p>
+        <p class="note">Portable DSH is supported. If no DSH profile is found yet, the installer temporarily sets the widget to manual mode and keeps working. A background finisher waits for the first DSH launch, installs the bridge after DSH closes, and switches the widget to “With DeepSeek Harness” automatically.</p>
       </section>
     </main>
 

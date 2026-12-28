@@ -52,10 +52,8 @@ Source: "start-widget.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "VERSION"; DestDir: "{app}"; Flags: ignoreversion
 Source: "README.ru.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "README.zh-CN.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "CHANGELOG.ru.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "assets\DSHWidget.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "assets\DSHWidget-Tray.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "assets\notify.wav"; DestDir: "{app}\assets"; Flags: ignoreversion

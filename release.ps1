@@ -50,10 +50,8 @@ $files = @(
     'VERSION',
     'README.md',
     'README.ru.md',
-    'README.zh-CN.md',
     'LICENSE',
     'CHANGELOG.md',
-    'CHANGELOG.ru.md',
     'tools\status.ps1'
 )
 
@@ -69,7 +67,7 @@ try {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
         Copy-Item -LiteralPath $src -Destination $dst -Force
     }
-    foreach ($lang in @('en', 'ru', 'zh-CN')) {
+    foreach ($lang in @('en', 'ru')) {
         $srcDocs = Join-Path $scriptDir ('docs\' + $lang)
         if (-not (Test-Path -LiteralPath $srcDocs)) { throw "не найден каталог превью: docs\$lang" }
         $dstDocs = Join-Path $root ('docs\' + $lang)
